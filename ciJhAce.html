@@ -133,6 +133,15 @@ geotab.addin.ciJhAce = function () {
     if (f !== "" || row.length) { row.push(f); rows.push(row); }
     return rows;
   }
+  function trendOf(data) {
+    var n = data.length, i, sx = 0, sy = 0, sxy = 0, sxx = 0;
+    if (n < 7) return null;
+    for (i = 0; i < n; i++) { sx += i; sy += data[i]; sxy += i * data[i]; sxx += i * i; }
+    var den = n * sxx - sx * sx; if (!den) return null;
+    var m = (n * sxy - sx * sy) / den, b = (sy - m * sx) / n, pts = [];
+    for (i = 0; i < n; i++) pts.push(Math.round((m * i + b) * 100) / 100);
+    return {slope: m, start: pts[0], end: pts[n - 1], pts: pts};
+  }
   function barsHtml(labels, data) {
     var max = 0, h = "";
     data.forEach(function (v) { if (v > max) max = v; });
@@ -180,16 +189,19 @@ geotab.addin.ciJhAce = function () {
       if (!canChart) return;
       var rows = chartRows(), labels = rows.map(function (r) { return String(r[lab]); }), data = rows.map(function (r) { return num(r[val]) || 0; });
       if (S.chart) { try { S.chart.destroy(); } catch (e) {} S.chart = null; }
+      var datasets = [{label: valName, data: data, backgroundColor: "#1a56c4", borderColor: "#1a56c4", borderRadius: 3, tension: 0.25, fill: false, pointRadius: data.length > 40 ? 0 : 3}];
+      var tr = timeMode ? trendOf(data) : null;
+      if (tr) datasets.push({label: "Trend (linear)", data: tr.pts, borderColor: "#e8710a", borderWidth: 2, borderDash: [7, 6], pointRadius: 0, pointHoverRadius: 0, fill: false, tension: 0});
       if (window.Chart) {
         try {
           wrap.innerHTML = "<canvas></canvas>"; wrap.style.height = (timeMode ? 280 : Math.max(130, rows.length * 27 + 36)) + "px";
           S.chart = new window.Chart(wrap.firstChild, {
             type: timeMode ? "line" : "bar",
-            data: {labels: labels, datasets: [{label: valName, data: data, backgroundColor: "#1a56c4", borderColor: "#1a56c4", borderRadius: 3, tension: 0.25, fill: false, pointRadius: data.length > 40 ? 0 : 3}]},
+            data: {labels: labels, datasets: datasets},
             options: {
               indexAxis: timeMode ? "x" : "y", responsive: true, maintainAspectRatio: false, animation: {duration: 250},
               layout: {padding: {right: timeMode ? 8 : 60}},
-              plugins: {legend: {display: false}, tooltip: {callbacks: {label: function (cx) { return " " + fmt(cx.parsed[timeMode ? "y" : "x"]) + " " + valName; }}}},
+              plugins: {legend: {display: !!tr, position: "bottom", labels: {usePointStyle: true, boxWidth: 8}}, tooltip: {callbacks: {label: function (cx) { return " " + cx.dataset.label + ": " + fmt(cx.parsed[timeMode ? "y" : "x"]); }}}},
               scales: timeMode ? {y: {beginAtZero: true, grid: {color: "#eef2f9"}}} : {x: {beginAtZero: true, grid: {color: "#eef2f9"}}, y: {grid: {display: false}, ticks: {autoSkip: false, callback: function (v) { var l = String(this.getLabelForValue(v)); return l.length > 30 ? l.substr(0, 29) + "..." : l; }}}}
             },
             plugins: timeMode ? [WHITEBG] : [WHITEBG, VALLABELS]
@@ -228,7 +240,11 @@ geotab.addin.ciJhAce = function () {
     function ctxText() {
       var n = S.all.length, tr = ctx.totalRows || n;
       if (!canChart) return tr > n && !S.full ? "Showing the first " + n + " of " + tr + " results." : "";
-      if (timeMode) return n + " data point" + (n === 1 ? "" : "s") + ".";
+      if (timeMode) {
+        var t = trendOf(S.all.slice(0, 120).map(function (r) { return num(r[val]) || 0; })), msg = n + " data point" + (n === 1 ? "" : "s") + ".";
+        if (t) { var up = t.slope >= 0, pct = t.start ? Math.round(Math.abs(t.end - t.start) / Math.abs(t.start) * 100) : null; msg += " Trend: " + (Math.abs(t.slope) < 0.005 * Math.max(Math.abs(t.start), 1) ? "roughly flat" : (up ? "rising" : "falling") + " about " + fmt(Math.abs(t.slope)) + " " + valName + " per period" + (pct !== null ? " (" + (up ? "+" : "-") + pct + "% from start to end of the fitted line)" : "")) + "."; }
+        return msg;
+      }
       var shown = Math.min(S.shown, n);
       if (S.full) return shown < n ? "Showing the top " + shown + " of " + n + " results." + (S.capped ? " (The in-page view is limited to the first " + MAXROWS.toLocaleString() + " rows; the download has everything.)" : "") : "Showing all " + n + " results.";
       return tr > n ? "Showing the top " + n + " of " + tr + " results. Loading the rest..." : "Showing all " + n + " results.";
