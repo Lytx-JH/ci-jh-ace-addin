@@ -105,7 +105,11 @@ geotab.addin.ciJhAce = function () {
     msgList(mg).forEach(function (m) {
       var type = String(m.type || m.role || ""), txt = m.content || m.text || m.message || "";
       if (/user|human|prompt/i.test(type) || (txt && txt === lastPrompt && !m.preview_array)) return;
-      if (m.reasoning) html += "<div class='cijh-think'>" + md(m.reasoning) + "</div>";
+      if (m.reasoning) {
+        var mo = /outcome[\s:*\-]*([\s\S]*?)(?=\s*\**\s*(understanding|process)\b|$)/i.exec(m.reasoning);
+        if (mo && mo[1].trim()) html += "<div style='font-size:16px;font-weight:600;margin-bottom:6px'>" + md(mo[1].trim()) + "</div><details class='cijh-think'><summary>How Ace got this answer</summary>" + md(m.reasoning) + "</details>";
+        else html += "<div class='cijh-think'>" + md(m.reasoning) + "</div>";
+      }
       if (/reason|think/i.test(type)) { if (txt) html += "<div class='cijh-think'>" + md(txt) + "</div>"; return; }
       if (txt) html += "<div>" + md(txt) + "</div>";
       if (m.preview_array && m.preview_array.length) html += table(m.preview_array);
