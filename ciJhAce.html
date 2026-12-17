@@ -138,11 +138,11 @@ geotab.addin.ciJhAce = function () {
     return rows;
   }
   function trendOf(data) {
-    var n = data.length, i, sx = 0, sy = 0, sxy = 0, sxx = 0;
-    if (n < 7) return null;
-    for (i = 0; i < n; i++) { sx += i; sy += data[i]; sxy += i * data[i]; sxx += i * i; }
-    var den = n * sxx - sx * sx; if (!den) return null;
-    var m = (n * sxy - sx * sy) / den, b = (sy - m * sx) / n, pts = [];
+    var n = data.length, i, k = 0, sx = 0, sy = 0, sxy = 0, sxx = 0;
+    for (i = 0; i < n; i++) { if (data[i] === null) continue; k++; sx += i; sy += data[i]; sxy += i * data[i]; sxx += i * i; }
+    if (k < 7) return null;
+    var den = k * sxx - sx * sx; if (!den) return null;
+    var m = (k * sxy - sx * sy) / den, b = (sy - m * sx) / k, pts = [];
     for (i = 0; i < n; i++) pts.push(Math.round((m * i + b) * 100) / 100);
     return {slope: m, start: pts[0], end: pts[n - 1], pts: pts};
   }
@@ -169,14 +169,35 @@ geotab.addin.ciJhAce = function () {
   // Builds the chart, actions, share card and full-table panel for one answer.
   function buildData(el, ctx) {
     var S = {all: ctx.preview, cols: Object.keys(ctx.preview[0]), full: false, csv: null, shown: 10, chart: null, donut: null, capped: false};
-    var spec = ctx.spec, s0 = spec && spec.series && spec.series[0], lab = null, val = null, i, c;
-    if (s0 && s0.x_column && s0.y_column && S.all[0].hasOwnProperty(s0.x_column) && S.all[0].hasOwnProperty(s0.y_column)) { lab = s0.x_column; val = s0.y_column; }
-    for (i = 0; !lab && i < S.cols.length; i++) { c = S.cols[i]; if (num(S.all[0][c]) === null && !/id$/i.test(c) && !/zone/i.test(c)) lab = c; }
-    for (i = 0; !val && i < S.cols.length; i++) { c = S.cols[i]; if (num(S.all[0][c]) !== null && !/id$/i.test(c)) val = c; }
-    var canChart = !!(lab && val);
-    var timeMode = canChart && (/line/i.test(String(spec && spec.chart_type)) || (/date|day|month|week|hour|year|time/i.test(lab) && !/zone/i.test(lab)));
-    var title = (spec && spec.chart_title) || (val ? nice(val) + (lab ? " by " + nice(lab) : "") : "Results");
-    var valName = val ? nice(val) : "";
+    var spec = ctx.spec, s0 = spec && spec.series && spec.series[0], lab = null, val = null, i, c, canChart = false, timeMode = false, title = "Results", valName = "";
+    // Works out which column is the label/date, which is the value, and what kind of chart fits. Re-run once the full data arrives.
+    function detect() {
+      var rows = S.all.slice(0, 60), cols = S.cols, k;
+      function filled(v) { return v !== null && v !== undefined && v !== ""; }
+      function numeric(cn) { var any = false, bad = false; rows.forEach(function (r) { var v = r[cn]; if (!filled(v)) return; if (num(v) === null) bad = true; else any = true; }); return any && !bad; }
+      function texty(cn) { var any = false; rows.forEach(function (r) { var v = r[cn]; if (filled(v) && num(v) === null) any = true; }); return any; }
+      function datey(cn) { var any = false, bad = false; rows.forEach(function (r) { var v = r[cn]; if (!filled(v)) return; if (/^\d{4}-\d{2}-\d{2}/.test(String(v)) && !isNaN(Date.parse(v))) any = true; else bad = true; }); return any && !bad; }
+      lab = null; val = null;
+      if (s0 && s0.x_column && s0.y_column && cols.indexOf(s0.x_column) >= 0 && cols.indexOf(s0.y_column) >= 0) { lab = s0.x_column; val = s0.y_column; }
+      for (k = 0; !lab && k < cols.length; k++) { if (datey(cols[k])) lab = cols[k]; }
+      for (k = 0; !lab && k < cols.length; k++) { c = cols[k]; if (texty(c) && !/id$/i.test(c) && !/zone/i.test(c)) lab = c; }
+      for (k = 0; !val && k < cols.length; k++) { c = cols[k]; if (c !== lab && numeric(c) && !/id$/i.test(c)) val = c; }
+      canChart = !!(lab && val);
+      timeMode = canChart && (/line/i.test(String(spec && spec.chart_type)) || datey(lab) || (/date|day|month|week|hour|year|time/i.test(lab) && !/zone/i.test(lab)));
+      title = (spec && spec.chart_title) || (val ? nice(val) + (lab ? " by " + nice(lab) : "") : "Results");
+      valName = val ? nice(val) : "";
+    }
+    detect();
+
+    el.innerHTML =
+      "<div class='cijh-ctitle' style='display:none'></div><div class='cijh-cwrap' style='display:none'></div>" +
+      "<div class='cijh-think cijh-ctx'></div>" +
+      "<div class='cijh-share' style='display:none'></div>" +
+      "<div class='cijh-actions'></div>" +
+      "<div class='cijh-hint cijh-think' style='display:none;margin-top:6px'></div>" +
+      "<div class='cijh-full' style='display:none'></div>";
+    function Q(sel) { return el.querySelector(sel); }
+    var titleEl = Q(".cijh-ctitle"), wrap = Q(".cijh-cwrap"), ctxEl = Q(".cijh-ctx"), shareEl = Q(".cijh-share"), actEl = Q(".cijh-actions"), hintEl = Q(".cijh-hint"), fullEl = Q(".cijh-full");
     S.md = null; S.stacked = false; S.failed = false;
 
     function dupLabels(rows) { var seen = {}, i; for (i = 0; i < rows.length; i++) { var k = String(rows[i][lab]); if (seen[k]) return true; seen[k] = 1; } return false; }
@@ -201,26 +222,17 @@ geotab.addin.ciJhAce = function () {
       var m = detectMulti(); if (!m) return null;
       var seriesMap = {}, names = [], labelSet = {}, order = [];
       function xs(r) { return String(r[lab]); }
-      function addPt(n, x, v) { if (!seriesMap[n]) { seriesMap[n] = {sum: 0, pts: {}}; names.push(n); } seriesMap[n].pts[x] = (seriesMap[n].pts[x] || 0) + v; seriesMap[n].sum += v; }
+      function addPt(n, x, v) { if (!seriesMap[n]) { seriesMap[n] = {sum: 0, pts: {}}; names.push(n); } if (v === null) return; seriesMap[n].pts[x] = (seriesMap[n].pts[x] || 0) + v; seriesMap[n].sum += v; }
       S.all.forEach(function (r) {
         var x = xs(r); if (!labelSet[x]) { labelSet[x] = 1; order.push(x); }
-        if (m.kind === "long") { var v = num(r[val]); addPt(String(r[m.grp]), x, v === null ? 0 : v); }
-        else m.cols.forEach(function (cn) { var w = num(r[cn]); addPt(cn, x, w === null ? 0 : w); });
+        if (m.kind === "long") { addPt(String(r[m.grp]), x, num(r[val])); }
+        else m.cols.forEach(function (cn) { addPt(cn, x, num(r[cn])); });
       });
       if (order.every(function (l) { return !isNaN(Date.parse(l)); })) order.sort(function (a, b) { return Date.parse(a) - Date.parse(b); });
       names.sort(function (a, b) { return seriesMap[b].sum - seriesMap[a].sum; });
       return {kind: m.kind, labels: order.slice(0, 400), names: names.slice(0, MAXSER), totalSeries: names.length, series: seriesMap};
     }
 
-    el.innerHTML =
-      (canChart ? "<div class='cijh-ctitle'>" + esc(title) + "</div><div class='cijh-cwrap'></div>" : "") +
-      "<div class='cijh-think cijh-ctx'></div>" +
-      "<div class='cijh-share' style='display:none'></div>" +
-      "<div class='cijh-actions'></div>" +
-      "<div class='cijh-hint cijh-think' style='display:none;margin-top:6px'></div>" +
-      "<div class='cijh-full' style='display:none'></div>";
-    function Q(sel) { return el.querySelector(sel); }
-    var wrap = Q(".cijh-cwrap"), ctxEl = Q(".cijh-ctx"), shareEl = Q(".cijh-share"), actEl = Q(".cijh-actions"), hintEl = Q(".cijh-hint"), fullEl = Q(".cijh-full");
 
     function chartRows() {
       if (!timeMode) return S.all.slice(0, S.shown);
@@ -254,14 +266,15 @@ geotab.addin.ciJhAce = function () {
       wrap.innerHTML = "<div class='cijh-think'>Totals per series (chart library unavailable):</div>" + barsHtml(md.names.map(function (n) { return md.kind === "wide" ? nice(n) : n; }), md.names.map(function (n) { return md.series[n].sum; }));
     }
     function draw() {
-      if (!canChart) return;
+      if (!canChart) { titleEl.style.display = "none"; wrap.style.display = "none"; return; }
+      titleEl.style.display = ""; wrap.style.display = ""; titleEl.textContent = title;
       if (S.chart) { try { S.chart.destroy(); } catch (e0) {} S.chart = null; }
       S.md = timeMode ? multiData() : null;
       if (timeMode && !S.full && !S.failed && ((S.md && S.md.kind === "long") || dupLabels(S.all))) {
         wrap.style.height = "60px"; wrap.innerHTML = "<div class='cijh-think' style='padding:18px 0'>Loading all data for this chart...</div>"; S.md = null; return;
       }
       if (S.md) { drawMulti(S.md); return; }
-      var rows = chartRows(), labels = rows.map(function (r) { return String(r[lab]); }), data = rows.map(function (r) { return num(r[val]) || 0; });
+      var rows = chartRows(), labels = rows.map(function (r) { return String(r[lab]); }), data = rows.map(function (r) { var n = num(r[val]); return n === null ? (timeMode ? null : 0) : n; });
       if (S.chart) { try { S.chart.destroy(); } catch (e) {} S.chart = null; }
       var datasets = [{label: valName, data: data, backgroundColor: "#1a56c4", borderColor: "#1a56c4", borderRadius: 3, tension: 0.25, fill: false, pointRadius: data.length > 40 ? 0 : 3}];
       var tr = timeMode ? trendOf(data) : null;
@@ -283,7 +296,7 @@ geotab.addin.ciJhAce = function () {
           return;
         } catch (e2) { dbg("CHARTJS", "draw failed: " + (e2 && e2.message)); S.chart = null; }
       }
-      wrap.style.height = "auto"; wrap.innerHTML = barsHtml(labels, data);
+      wrap.style.height = "auto"; wrap.innerHTML = barsHtml(labels, data.map(function (v) { return v === null ? 0 : v; }));
     }
     function totals() {
       var tot = 0, top = 0, ok = true;
@@ -316,7 +329,7 @@ geotab.addin.ciJhAce = function () {
       if (!canChart) return tr > n && !S.full ? "Showing the first " + n + " of " + tr + " results." : "";
       if (timeMode && S.md) return S.md.names.length + " series" + (S.md.totalSeries > S.md.names.length ? " (top " + S.md.names.length + " of " + S.md.totalSeries + " by total)" : "") + " over " + S.md.labels.length + " data points.";
       if (timeMode) {
-        var t = trendOf(chartRows().map(function (r) { return num(r[val]) || 0; })), msg = n + " data point" + (n === 1 ? "" : "s") + ".";
+        var t = trendOf(chartRows().map(function (r) { return num(r[val]); })), msg = n + " data point" + (n === 1 ? "" : "s") + ".";
         if (t) { var up = t.slope >= 0, pct = t.start ? Math.round(Math.abs(t.end - t.start) / Math.abs(t.start) * 100) : null; msg += " Trend: " + (Math.abs(t.slope) < 0.005 * Math.max(Math.abs(t.start), 1) ? "roughly flat" : (up ? "rising" : "falling") + " about " + fmt(Math.abs(t.slope)) + " " + valName + " per period" + (pct !== null ? " (" + (up ? "+" : "-") + pct + "% from start to end of the fitted line)" : "")) + "."; }
         return msg;
       }
@@ -399,7 +412,7 @@ geotab.addin.ciJhAce = function () {
         var parseMs = now() - tp;
         S.csv = t;
         S.capped = rows.length - 1 > MAXROWS;
-        if ((!canChart || (out[0].hasOwnProperty(lab) && out[0].hasOwnProperty(val)))) { S.all = out; S.cols = hdr; S.full = true; }
+        S.all = out; S.cols = hdr; S.full = true; detect();
         dbg("FETCH", "ok rows=" + out.length + " full=" + S.full + " download_ms=" + Math.round(tp - t0) + " csv_chars=" + t.length);
         var tr = now(); draw(); refresh();
         dbg("TIMING", "csv parse+objects " + parseMs.toFixed(1) + " ms; redraw after full data " + (now() - tr).toFixed(1) + " ms");
