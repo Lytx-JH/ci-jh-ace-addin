@@ -101,7 +101,7 @@ geotab.addin.ciJhAce = function () {
     var d = document.createElement("div"); d.className = "cijh-msg " + cls; d.innerHTML = html;
     $("cijh-log").appendChild(d); scroll(); return d;
   }
-  var CHARTJS = "vendor/chart.4.4.7.umd.min.js"; // self-hosted copy (MIT licence in vendor/), pinned and integrity-checked
+  var CHARTJS = (window.CIJH_VENDOR_BASE || "https://lytx-jh.github.io/ci-jh-ace-addin/vendor/") + "chart.4.4.7.umd.min.js"; // self-hosted copy (MIT licence in vendor/), pinned and integrity-checked
   var CHARTJS_SRI = "sha384-vsrfeLOOY6KuIYKDlmVH5UiBmgIdB1oEf7p01YgWHuqmOHfZr374+odEv96n9tNC";
   var MAXROWS = 5000;
   // Feature switch: set to false to turn off multi-line / stacked charts (behaves exactly like v0.1.0 single-series).
