@@ -89,6 +89,23 @@ geotab.addin.ciJhAce = function () {
     rows.slice(0, 200).forEach(function (r) { h += "<tr>" + cols.map(function (c) { var v = r[c]; return "<td>" + esc(typeof v === "object" && v !== null ? JSON.stringify(v) : v) + "</td>"; }).join("") + "</tr>"; });
     return h + "</table></div>";
   }
+  function chart(rows) {
+    if (!rows || rows.length < 2) return "";
+    var cols = Object.keys(rows[0]), lab = null, val = null, i, c;
+    for (i = 0; i < cols.length; i++) { c = cols[i]; if (!lab && typeof rows[0][c] === "string" && !/id$/i.test(c) && !/zone/i.test(c)) lab = c; }
+    for (i = 0; i < cols.length; i++) { c = cols[i]; if (!val && typeof rows[0][c] === "number" && !/id$/i.test(c)) val = c; }
+    if (!lab || !val) return "";
+    var max = 0; rows.forEach(function (r) { if (+r[val] > max) max = +r[val]; });
+    if (!(max > 0)) return "";
+    var h = "<div class='cijh-chart'><div style='font-weight:600;margin:10px 0 6px'>" + esc(val.replace(/_/g, " ")) + " by " + esc(lab.replace(/_/g, " ")) + "</div>";
+    rows.forEach(function (r) {
+      var v = +r[val], w = Math.max(1, Math.round(v / max * 100));
+      h += "<div style='display:flex;align-items:center;gap:8px;margin:3px 0;font-size:12px'><div style='width:210px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' title='" + esc(r[lab]) + "'>" + esc(r[lab]) + "</div>" +
+        "<div style='flex:1;background:#eef2f9;border-radius:3px'><div style='width:" + w + "%;background:#1a56c4;height:16px;border-radius:3px'></div></div>" +
+        "<div style='width:70px;flex:none;text-align:right'>" + esc(Math.round(v * 100) / 100) + "</div></div>";
+    });
+    return h + "</div>";
+  }
   function showHello() {
     var l = $("cijh-log");
     l.innerHTML = "<div class='cijh-hello'><h2>Ask Ace anything about your fleet</h2><p>Ace answers questions about trips, vehicles, drivers, safety and more.</p></div><div class='cijh-sugg'></div>";
@@ -119,12 +136,18 @@ geotab.addin.ciJhAce = function () {
       }
       if (/reason|think/i.test(type)) { if (txt) html += "<div class='cijh-think'>" + md(txt) + "</div>"; return; }
       if (txt) html += "<div>" + md(txt) + "</div>";
-      if (m.preview_array && m.preview_array.length) html += table(m.preview_array);
+      if (m.preview_array && m.preview_array.length) html += chart(m.preview_array) + table(m.preview_array);
+      if (m.suggestions && m.suggestions.length) {
+        html += "<div class='cijh-sugg2'>";
+        m.suggestions.forEach(function (s) { if (s && s.question) html += "<button class='cijh-follow' data-q='" + esc(s.question) + "' style='margin:4px 6px 0 0;padding:5px 10px;border:1px solid #c9d3e6;background:#fff;border-radius:14px;cursor:pointer;font-size:12px'>" + esc(s.question) + "</button>"; });
+        html += "</div>";
+      }
       if (m.total_row_count > (m.preview_array || []).length) html += "<div class='cijh-think'>Showing first " + (m.preview_array || []).length + " of " + m.total_row_count + " rows.</div>";
       var urls = m.signed_urls || m.charts || m.chart_urls; if (m.download_url) urls = (urls || []).concat([m.download_url]);
       if (urls && urls.length) urls.forEach(function (u) { if (typeof u === "string" && /^https:/.test(u)) html += "<div><a target='_blank' rel='noopener' href='" + esc(u) + "'>Open result file</a></div>"; });
     });
     holder.innerHTML = html || "<span class='cijh-think'>Ace is working on it...</span>";
+    Array.prototype.forEach.call(holder.querySelectorAll(".cijh-follow"), function (b) { b.onclick = function () { send(b.getAttribute("data-q")); }; });
     scroll();
   }
   function poll(holder, mgId, tries) {
