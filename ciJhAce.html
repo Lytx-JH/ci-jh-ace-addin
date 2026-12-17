@@ -10,7 +10,7 @@
 .cijh-btn:hover{background:#f2f5fa}
 .cijh-btn.cijh-primary{background:#1a56c4;border-color:#1a56c4;color:#fff}
 .cijh-btn[disabled]{opacity:.5;cursor:default}
-.cijh-log{height:480px;overflow-y:auto;border:1px solid #dde2ea;border-radius:8px;padding:14px;background:#f7f9fc}
+.cijh-log{height:560px;overflow-y:auto;border:1px solid #dde2ea;border-radius:8px;padding:14px;background:#f7f9fc}
 .cijh-hello{text-align:center;margin:30px 0 16px}
 .cijh-hello h2{font-size:26px;margin:0 0 8px}
 .cijh-hello p{color:#5a6577;margin:0}
@@ -25,6 +25,16 @@
 .cijh-msg table{border-collapse:collapse;font-size:13px;width:100%}
 .cijh-msg th,.cijh-msg td{border-bottom:1px solid #eef0f4;padding:5px 9px;text-align:left;white-space:nowrap}
 .cijh-msg th{background:#f1f4f9;position:sticky;top:0}
+.cijh-sm{font-size:12px;padding:5px 10px}
+.cijh-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.cijh-ctitle{font-weight:600;margin:12px 0 4px}
+.cijh-cwrap{position:relative;width:100%}
+.cijh-ctx{margin-top:6px}
+.cijh-share{display:flex;align-items:center;gap:14px;margin-top:10px;padding:8px 12px;background:#f4f7fc;border-radius:8px;font-size:13px}
+.cijh-share .cijh-dwrap{position:relative;width:96px;height:96px;flex:none}
+.cijh-full{margin-top:10px;border:1px solid #dde2ea;border-radius:8px;padding:8px;background:#fff}
+.cijh-full input{border:1px solid #c5ccd8;border-radius:6px;padding:5px 8px;font-size:13px;width:220px}
+.cijh-frow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;font-size:12px;color:#5a6577}
 .cijh-bar{display:flex;gap:8px;margin-top:10px}
 .cijh-bar textarea{flex:1;resize:none;height:46px;border:1px solid #c5ccd8;border-radius:8px;padding:10px;font-size:14px;font-family:inherit}
 .cijh-foot{font-size:11px;color:#8a93a3;margin-top:6px}
@@ -82,32 +92,224 @@ geotab.addin.ciJhAce = function () {
     var d = document.createElement("div"); d.className = "cijh-msg " + cls; d.innerHTML = html;
     $("cijh-log").appendChild(d); scroll(); return d;
   }
-  function table(rows) {
-    if (!rows || !rows.length) return "";
-    var cols = Object.keys(rows[0]);
-    var h = "<div class='cijh-tablewrap'><table><tr>" + cols.map(function (c) { return "<th>" + esc(c) + "</th>"; }).join("") + "</tr>";
-    rows.slice(0, 200).forEach(function (r) { h += "<tr>" + cols.map(function (c) { var v = r[c]; return "<td>" + esc(typeof v === "object" && v !== null ? JSON.stringify(v) : v) + "</td>"; }).join("") + "</tr>"; });
-    return h + "</table></div>";
+  var CHARTJS = "https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js";
+  var MAXROWS = 5000;
+  function loadChartJs() {
+    if (window.Chart) return;
+    var s = document.createElement("script"); s.src = CHARTJS; s.async = true;
+    s.onload = function () { dbg("CHARTJS", "loaded v" + (window.Chart && window.Chart.version)); };
+    s.onerror = function () { dbg("CHARTJS", "FAILED to load, using fallback bars"); };
+    document.head.appendChild(s);
   }
-  function chart(rows, spec) {
-    if (!rows || rows.length < 2) return "";
-    var cols = Object.keys(rows[0]), lab = null, val = null, i, c;
-    var s0 = spec && spec.series && spec.series[0];
-    if (s0 && s0.x_column && s0.y_column && rows[0].hasOwnProperty(s0.x_column) && rows[0].hasOwnProperty(s0.y_column)) { lab = s0.x_column; val = s0.y_column; }
-    for (i = 0; !lab && i < cols.length; i++) { c = cols[i]; if (typeof rows[0][c] === "string" && !/id$/i.test(c) && !/zone/i.test(c)) lab = c; }
-    for (i = 0; !val && i < cols.length; i++) { c = cols[i]; if (typeof rows[0][c] === "number" && !/id$/i.test(c)) val = c; }
-    if (!lab || !val) return "";
-    var max = 0; rows.forEach(function (r) { if (+r[val] > max) max = +r[val]; });
-    if (!(max > 0)) return "";
-    var h = "<div class='cijh-chart'><div style='font-weight:600;margin:10px 0 6px'>" + esc((spec && spec.chart_title) || (val.replace(/_/g, " ") + " by " + lab.replace(/_/g, " "))) + "</div>";
-    rows.forEach(function (r) {
-      var v = +r[val], w = Math.max(1, Math.round(v / max * 100));
-      h += "<div style='display:flex;align-items:center;gap:8px;margin:3px 0;font-size:12px'><div style='width:210px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' title='" + esc(r[lab]) + "'>" + esc(r[lab]) + "</div>" +
+  function num(v) {
+    if (typeof v === "number") return isFinite(v) ? v : null;
+    var t = String(v == null ? "" : v).trim();
+    if (!/^-?(\d[\d,]*)?\.?\d+$/.test(t)) return null;
+    var n = parseFloat(t.replace(/,/g, ""));
+    return isNaN(n) ? null : n;
+  }
+  function nice(t) { return String(t).replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2"); }
+  function fmt(n) { return (Math.round(n * 100) / 100).toLocaleString(); }
+  function slug(t) { return String(t || "ace-results").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").substr(0, 60) || "ace-results"; }
+  function today() { var d = new Date(); function z(n) { return (n < 10 ? "0" : "") + n; } return d.getFullYear() + "-" + z(d.getMonth() + 1) + "-" + z(d.getDate()); }
+  function saveBlob(name, blob) {
+    var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click();
+    setTimeout(function () { document.body.removeChild(a); URL.revokeObjectURL(a.href); }, 800);
+  }
+  function parseCSV(t) {
+    var rows = [], row = [], f = "", q = false, i, c, n;
+    if (t.charCodeAt(0) === 0xFEFF) t = t.substr(1);
+    n = t.length;
+    for (i = 0; i < n; i++) {
+      c = t.charAt(i);
+      if (q) { if (c === '"') { if (t.charAt(i + 1) === '"') { f += '"'; i++; } else q = false; } else f += c; }
+      else if (c === '"') q = true;
+      else if (c === ",") { row.push(f); f = ""; }
+      else if (c === "\n" || c === "\r") { if (c === "\r" && t.charAt(i + 1) === "\n") i++; row.push(f); f = ""; if (row.length > 1 || row[0] !== "") rows.push(row); row = []; }
+      else f += c;
+    }
+    if (f !== "" || row.length) { row.push(f); rows.push(row); }
+    return rows;
+  }
+  function barsHtml(labels, data) {
+    var max = 0, h = "";
+    data.forEach(function (v) { if (v > max) max = v; });
+    if (!(max > 0)) max = 1;
+    data.forEach(function (v, i) {
+      var w = Math.max(1, Math.round(v / max * 100));
+      h += "<div style='display:flex;align-items:center;gap:8px;margin:3px 0;font-size:12px'><div style='width:210px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' title='" + esc(labels[i]) + "'>" + esc(labels[i]) + "</div>" +
         "<div style='flex:1;background:#eef2f9;border-radius:3px'><div style='width:" + w + "%;background:#1a56c4;height:16px;border-radius:3px'></div></div>" +
-        "<div style='width:70px;flex:none;text-align:right'>" + esc(Math.round(v * 100) / 100) + "</div></div>";
+        "<div style='width:70px;flex:none;text-align:right'>" + esc(fmt(v)) + "</div></div>";
     });
-    return h + "</div>";
+    return h;
   }
+  var WHITEBG = {id: "cijhBg", beforeDraw: function (ch) { var c = ch.ctx; c.save(); c.globalCompositeOperation = "destroy-over"; c.fillStyle = "#fff"; c.fillRect(0, 0, ch.width, ch.height); c.restore(); }};
+  var VALLABELS = {id: "cijhVals", afterDatasetsDraw: function (ch) {
+    var c = ch.ctx, meta = ch.getDatasetMeta(0), d = ch.data.datasets[0].data;
+    c.save(); c.fillStyle = "#1c2331"; c.font = "12px Roboto,Arial,sans-serif"; c.textBaseline = "middle";
+    meta.data.forEach(function (b, i) { c.fillText(fmt(d[i]), b.x + 6, b.y); });
+    c.restore();
+  }};
+
+  // Builds the chart, actions, share card and full-table panel for one answer.
+  function buildData(el, ctx) {
+    var S = {all: ctx.preview, cols: Object.keys(ctx.preview[0]), full: false, csv: null, shown: 10, chart: null, donut: null, capped: false};
+    var spec = ctx.spec, s0 = spec && spec.series && spec.series[0], lab = null, val = null, i, c;
+    if (s0 && s0.x_column && s0.y_column && S.all[0].hasOwnProperty(s0.x_column) && S.all[0].hasOwnProperty(s0.y_column)) { lab = s0.x_column; val = s0.y_column; }
+    for (i = 0; !lab && i < S.cols.length; i++) { c = S.cols[i]; if (num(S.all[0][c]) === null && !/id$/i.test(c) && !/zone/i.test(c)) lab = c; }
+    for (i = 0; !val && i < S.cols.length; i++) { c = S.cols[i]; if (num(S.all[0][c]) !== null && !/id$/i.test(c)) val = c; }
+    var canChart = !!(lab && val);
+    var timeMode = canChart && (/line/i.test(String(spec && spec.chart_type)) || (/date|day|month|week|hour|year|time/i.test(lab) && !/zone/i.test(lab)));
+    var title = (spec && spec.chart_title) || (val ? nice(val) + (lab ? " by " + nice(lab) : "") : "Results");
+    var valName = val ? nice(val) : "";
+
+    el.innerHTML =
+      (canChart ? "<div class='cijh-ctitle'>" + esc(title) + "</div><div class='cijh-cwrap'></div>" : "") +
+      "<div class='cijh-think cijh-ctx'></div>" +
+      "<div class='cijh-share' style='display:none'></div>" +
+      "<div class='cijh-actions'></div>" +
+      "<div class='cijh-hint cijh-think' style='display:none;margin-top:6px'></div>" +
+      "<div class='cijh-full' style='display:none'></div>";
+    function Q(sel) { return el.querySelector(sel); }
+    var wrap = Q(".cijh-cwrap"), ctxEl = Q(".cijh-ctx"), shareEl = Q(".cijh-share"), actEl = Q(".cijh-actions"), hintEl = Q(".cijh-hint"), fullEl = Q(".cijh-full");
+
+    function chartRows() { return timeMode ? S.all.slice(0, 120) : S.all.slice(0, S.shown); }
+    function draw() {
+      if (!canChart) return;
+      var rows = chartRows(), labels = rows.map(function (r) { return String(r[lab]); }), data = rows.map(function (r) { return num(r[val]) || 0; });
+      if (S.chart) { try { S.chart.destroy(); } catch (e) {} S.chart = null; }
+      if (window.Chart) {
+        try {
+          wrap.innerHTML = "<canvas></canvas>"; wrap.style.height = (timeMode ? 280 : Math.max(130, rows.length * 27 + 36)) + "px";
+          S.chart = new window.Chart(wrap.firstChild, {
+            type: timeMode ? "line" : "bar",
+            data: {labels: labels, datasets: [{label: valName, data: data, backgroundColor: "#1a56c4", borderColor: "#1a56c4", borderRadius: 3, tension: 0.25, fill: false, pointRadius: data.length > 40 ? 0 : 3}]},
+            options: {
+              indexAxis: timeMode ? "x" : "y", responsive: true, maintainAspectRatio: false, animation: {duration: 250},
+              layout: {padding: {right: timeMode ? 8 : 60}},
+              plugins: {legend: {display: false}, tooltip: {callbacks: {label: function (cx) { return " " + fmt(cx.parsed[timeMode ? "y" : "x"]) + " " + valName; }}}},
+              scales: timeMode ? {y: {beginAtZero: true, grid: {color: "#eef2f9"}}} : {x: {beginAtZero: true, grid: {color: "#eef2f9"}}, y: {grid: {display: false}, ticks: {autoSkip: false, callback: function (v) { var l = String(this.getLabelForValue(v)); return l.length > 30 ? l.substr(0, 29) + "..." : l; }}}}
+            },
+            plugins: timeMode ? [WHITEBG] : [WHITEBG, VALLABELS]
+          });
+          return;
+        } catch (e2) { dbg("CHARTJS", "draw failed: " + (e2 && e2.message)); S.chart = null; }
+      }
+      wrap.style.height = "auto"; wrap.innerHTML = barsHtml(labels, data);
+    }
+    function totals() {
+      var tot = 0, top = 0, ok = true;
+      S.all.forEach(function (r, i) { var n = num(r[val]); if (n === null || n < 0) { ok = false; return; } tot += n; if (i < S.shown) top += n; });
+      return ok && tot > 0 ? {tot: tot, top: top} : null;
+    }
+    function drawShare() {
+      if (S.donut) { try { S.donut.destroy(); } catch (e) {} S.donut = null; }
+      var t = (canChart && !timeMode && S.full && S.all.length > S.shown) ? totals() : null;
+      if (!t) { shareEl.style.display = "none"; return; }
+      var pct = Math.round(t.top / t.tot * 1000) / 10, rest = S.all.length - S.shown;
+      shareEl.style.display = "flex";
+      shareEl.innerHTML = "<div class='cijh-dwrap'></div><div><b>Top " + S.shown + " vs the rest.</b> The top " + S.shown + " account for <b>" + pct + "%</b> of the total " + esc(valName) + " (" + esc(fmt(t.top)) + " of " + esc(fmt(t.tot)) + "). The other " + rest + " result" + (rest === 1 ? "" : "s") + " make up " + (Math.round((100 - pct) * 10) / 10) + "%.</div>";
+      var dw = shareEl.querySelector(".cijh-dwrap");
+      if (window.Chart) {
+        try {
+          dw.innerHTML = "<canvas></canvas>";
+          S.donut = new window.Chart(dw.firstChild, {type: "doughnut", data: {labels: ["Top " + S.shown, "The rest"], datasets: [{data: [t.top, t.tot - t.top], backgroundColor: ["#1a56c4", "#d5dcea"], borderWidth: 0}]},
+            options: {responsive: true, maintainAspectRatio: false, cutout: "62%", animation: {duration: 250}, plugins: {legend: {display: false}, tooltip: {callbacks: {label: function (cx) { return " " + cx.label + ": " + fmt(cx.parsed); }}}}}});
+          return;
+        } catch (e3) { dbg("CHARTJS", "donut failed: " + (e3 && e3.message)); }
+      }
+      dw.style.height = "22px"; dw.style.width = "96px";
+      dw.innerHTML = "<div style='display:flex;height:22px;border-radius:4px;overflow:hidden'><div style='width:" + pct + "%;background:#1a56c4'></div><div style='flex:1;background:#d5dcea'></div></div>";
+    }
+    function mkBtn(text, fn) { var b = document.createElement("button"); b.className = "cijh-btn cijh-sm"; b.textContent = text; b.onclick = fn; actEl.appendChild(b); return b; }
+    function hint(html) { hintEl.style.display = "block"; hintEl.innerHTML = html; }
+    function ctxText() {
+      var n = S.all.length, tr = ctx.totalRows || n;
+      if (!canChart) return tr > n && !S.full ? "Showing the first " + n + " of " + tr + " results." : "";
+      if (timeMode) return n + " data point" + (n === 1 ? "" : "s") + ".";
+      var shown = Math.min(S.shown, n);
+      if (S.full) return shown < n ? "Showing the top " + shown + " of " + n + " results." + (S.capped ? " (The in-page view is limited to the first " + MAXROWS.toLocaleString() + " rows; the download has everything.)" : "") : "Showing all " + n + " results.";
+      return tr > n ? "Showing the top " + n + " of " + tr + " results. Loading the rest..." : "Showing all " + n + " results.";
+    }
+    function csvName() { return slug(title) + "-" + today() + ".csv"; }
+
+    // ---- full table panel ----
+    var T = {q: "", sort: -1, dir: 1, page: 0, per: 25, open: false};
+    function tRows() {
+      var rows = S.all;
+      if (T.q) { var ql = T.q.toLowerCase(); rows = rows.filter(function (r) { return S.cols.some(function (cc) { return String(r[cc]).toLowerCase().indexOf(ql) >= 0; }); }); }
+      if (T.sort >= 0) { var sc = S.cols[T.sort]; rows = rows.slice().sort(function (a, b) { var x = num(a[sc]), y = num(b[sc]); return (x !== null && y !== null ? x - y : String(a[sc]).localeCompare(String(b[sc]))) * T.dir; }); }
+      return rows;
+    }
+    function renderFull() {
+      var rows = tRows(), pages = Math.max(1, Math.ceil(rows.length / T.per));
+      if (T.page >= pages) T.page = pages - 1; if (T.page < 0) T.page = 0;
+      var sl = rows.slice(T.page * T.per, (T.page + 1) * T.per);
+      var h = "<table><tr>" + S.cols.map(function (cc, i) { return "<th data-i='" + i + "' style='cursor:pointer' title='Click to sort'>" + esc(cc) + (T.sort === i ? (T.dir > 0 ? " &#9650;" : " &#9660;") : "") + "</th>"; }).join("") + "</tr>";
+      sl.forEach(function (r) { h += "<tr>" + S.cols.map(function (cc) { return "<td>" + esc(r[cc]) + "</td>"; }).join("") + "</tr>"; });
+      h += "</table>";
+      fullEl.querySelector(".cijh-tw").innerHTML = h;
+      fullEl.querySelector(".cijh-pinfo").textContent = rows.length ? "Rows " + (T.page * T.per + 1) + " to " + (T.page * T.per + sl.length) + " of " + rows.length + (T.q ? " (filtered from " + S.all.length + ")" : "") : "No matching rows";
+      fullEl.querySelector(".cijh-prev").disabled = T.page <= 0;
+      fullEl.querySelector(".cijh-next").disabled = T.page >= pages - 1;
+      Array.prototype.forEach.call(fullEl.querySelectorAll("th"), function (th) {
+        th.onclick = function () { var i = +th.getAttribute("data-i"); if (T.sort === i) T.dir = -T.dir; else { T.sort = i; T.dir = 1; } T.page = 0; renderFull(); };
+      });
+    }
+    function openFull() {
+      T.open = !T.open;
+      if (!T.open) { fullEl.style.display = "none"; return; }
+      fullEl.style.display = "block";
+      fullEl.innerHTML = "<div class='cijh-frow'><input type='text' class='cijh-q' placeholder='Search all columns...'><span class='cijh-pinfo'></span><span class='cijh-spacer'></span>" +
+        "<button class='cijh-btn cijh-sm cijh-prev'>Prev</button><button class='cijh-btn cijh-sm cijh-next'>Next</button></div><div class='cijh-tablewrap cijh-tw'></div>";
+      fullEl.querySelector(".cijh-q").oninput = function () { T.q = this.value; T.page = 0; renderFull(); };
+      fullEl.querySelector(".cijh-prev").onclick = function () { T.page--; renderFull(); };
+      fullEl.querySelector(".cijh-next").onclick = function () { T.page++; renderFull(); };
+      renderFull();
+    }
+
+    // ---- actions ----
+    function refresh() {
+      ctxEl.textContent = ctxText();
+      actEl.innerHTML = "";
+      if (canChart && !timeMode && S.full && S.shown < S.all.length) mkBtn("Show next 10", function () { S.shown = Math.min(S.shown + 10, S.all.length); refresh(); draw(); });
+      if (canChart && !timeMode && S.shown > 10) mkBtn("Back to top 10", function () { S.shown = 10; refresh(); draw(); });
+      mkBtn(T.open ? "Hide full table" : "View full table (" + S.all.length.toLocaleString() + " rows)", function () { openFull(); refresh(); });
+      mkBtn(S.csv ? "Download all " + (S.capped ? "" : S.all.length.toLocaleString() + " ") + "rows (CSV)" : "Download results (CSV)", function () {
+        if (S.csv) {
+          saveBlob(csvName(), new Blob(["﻿" + S.csv], {type: "text/csv;charset=utf-8"}));
+          hint("Download started (" + esc(csvName()) + "). If nothing downloaded, your browser may have blocked it. <a target='_blank' rel='noopener' href='" + esc(ctx.url || "#") + "'>Open the result file directly</a> (this link expires).");
+        } else if (ctx.url) { window.open(ctx.url, "_blank"); }
+        else hint("No downloadable file was returned for this answer.");
+      });
+      if (S.chart && S.chart.toBase64Image) mkBtn("Download chart image", function () {
+        try { var a = document.createElement("a"); a.href = S.chart.toBase64Image("image/png", 1); a.download = slug(title) + "-" + today() + ".png"; document.body.appendChild(a); a.click(); setTimeout(function () { document.body.removeChild(a); }, 500); }
+        catch (e) { hint("Could not create the image: " + esc(e && e.message)); }
+      });
+      drawShare();
+      if (T.open && fullEl.querySelector(".cijh-tw")) renderFull();
+    }
+    dbg("ROWS", "preview=" + S.all.length + " total=" + ctx.totalRows + " lab=" + lab + " val=" + val + " mode=" + (timeMode ? "line" : "bar") + " chartjs=" + (!!window.Chart));
+    draw(); refresh();
+
+    // ---- fetch the full result file ----
+    if (ctx.url) {
+      var t0 = new Date().getTime();
+      fetch(ctx.url).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); }).then(function (t) {
+        var rows = parseCSV(t);
+        if (rows.length < 2) throw new Error("empty file");
+        var hdr = rows[0], out = [], j, o;
+        for (i = 1; i < rows.length && out.length < MAXROWS; i++) { o = {}; for (j = 0; j < hdr.length; j++) o[hdr[j]] = rows[i][j] === undefined ? "" : rows[i][j]; out.push(o); }
+        S.csv = t;
+        S.capped = rows.length - 1 > MAXROWS;
+        if ((!canChart || (out[0].hasOwnProperty(lab) && out[0].hasOwnProperty(val)))) { S.all = out; S.cols = hdr; S.full = true; }
+        dbg("FETCH", "ok rows=" + out.length + " full=" + S.full + " ms=" + (new Date().getTime() - t0));
+        draw(); refresh();
+      }).catch(function (e) { dbg("FETCH", "FAILED " + (e && e.message)); ctxEl.textContent = ctxText().replace(" Loading the rest...", ""); });
+    }
+  }
+
   function showHello() {
     var l = $("cijh-log");
     l.innerHTML = "<div class='cijh-hello'><h2>Ask Ace anything about your fleet</h2><p>Ace answers questions about trips, vehicles, drivers, safety and more.</p></div><div class='cijh-sugg'></div>";
@@ -126,8 +328,8 @@ geotab.addin.ciJhAce = function () {
     var m = mg && mg.messages; if (!m) return [];
     return Array.isArray(m) ? m : Object.keys(m).map(function (k) { return m[k]; });
   }
-  function renderMessages(mg, holder) {
-    var html = "", spec = null, follow = "", headShown = false;
+  function renderMessages(mg, holder, fin) {
+    var html = "", spec = null, follow = "", headShown = false, pending = [];
     msgList(mg).forEach(function (m) { if (m && m.chart_type && m.series && m.series.length) spec = m; });
     msgList(mg).forEach(function (m) {
       var type = String(m.type || m.role || ""), txt = m.content || m.text || m.message || "";
@@ -139,43 +341,33 @@ geotab.addin.ciJhAce = function () {
         if (mo && mo[1].trim()) html += "<div style='font-size:16px;font-weight:600;margin-bottom:6px'>" + md(mo[1].trim()) + "</div><details class='cijh-think'><summary>How Ace got this answer</summary>" + md(m.reasoning) + "</details>";
         else html += "<div class='cijh-think'>" + md(m.reasoning) + "</div>";
       }
-      if (/reason|think/i.test(type) && !(m.preview_array && m.preview_array.length)) { if (txt) html += "<div class='cijh-think'>" + md(txt) + "</div>"; return; }
+      if (/reason|think/i.test(type) && !hasData) { if (txt) html += "<div class='cijh-think'>" + md(txt) + "</div>"; return; }
       if (txt) html += "<div>" + md(txt) + "</div>";
-      if (m.preview_array && m.preview_array.length) html += chart(m.preview_array, spec) + table(m.preview_array);
-      if (m.suggestions && m.suggestions.length) {
-        follow = "<div class='cijh-sugg2' style='margin-top:10px'><div class='cijh-think'>Follow-up questions</div>";
+      if (fin && hasData) {
+        html += "<div class='cijh-datahost' data-k='" + pending.length + "'></div>";
+        pending.push({preview: m.preview_array, spec: spec, url: (m.signed_urls && /^(https:|http:\/\/127\.0\.0\.1)/.test(String(m.signed_urls[0]))) ? m.signed_urls[0] : (m.download_url || null), totalRows: m.total_rows || m.total_row_count || m.preview_array.length});
+      }
+      if (fin && m.suggestions && m.suggestions.length) {
+        follow = "<div style='margin-top:12px'><div class='cijh-think'>Follow-up questions</div>";
         m.suggestions.forEach(function (s) { if (s && s.question) follow += "<button class='cijh-follow' data-q='" + esc(s.question) + "' style='margin:4px 6px 0 0;padding:5px 10px;border:1px solid #c9d3e6;background:#fff;border-radius:14px;cursor:pointer;font-size:12px'>" + esc(s.question) + "</button>"; });
         follow += "</div>";
       }
-      if (m.total_row_count > (m.preview_array || []).length) html += "<div class='cijh-think'>Showing first " + (m.preview_array || []).length + " of " + m.total_row_count + " rows.</div>";
-      var urls = m.signed_urls || m.charts || m.chart_urls; if (m.download_url) urls = (urls || []).concat([m.download_url]);
-      if (urls && urls.length) urls.forEach(function (u) { if (typeof u === "string" && /^https:/.test(u)) html += "<div><a target='_blank' rel='noopener' href='" + esc(u) + "'>Open result file</a></div>"; });
     });
     holder.innerHTML = (html + follow) || "<span class='cijh-think'>Ace is working on it...</span>";
     Array.prototype.forEach.call(holder.querySelectorAll(".cijh-follow"), function (b) { b.onclick = function () { send(b.getAttribute("data-q")); }; });
-    scroll();
-  }
-  function testFetch(mg) {
-    msgList(mg).forEach(function (m) {
-      var u = m && m.signed_urls && m.signed_urls[0];
-      if (m && m.preview_array) dbg("ROWS", "preview=" + m.preview_array.length + " total_row_count=" + m.total_row_count + " total_rows=" + m.total_rows);
-      if (typeof u !== "string" || !/^https:/.test(u) || window.__cijhFetched === u) return;
-      window.__cijhFetched = u;
-      var t0 = new Date().getTime();
-      try {
-        fetch(u).then(function (r) {
-          var ct = r.headers.get("content-type");
-          return r.text().then(function (t) { dbg("FETCH", "ok status=" + r.status + " type=" + ct + " chars=" + t.length + " ms=" + (new Date().getTime() - t0) + " lines=" + t.split("\n").length + " head=" + t.substr(0, 160).replace(/\n/g, " | ")); });
-        }).catch(function (e) { dbg("FETCH", "FAILED " + (e && e.message)); });
-      } catch (e2) { dbg("FETCH", "THREW " + (e2 && e2.message)); }
+    pending.forEach(function (p, k) {
+      var host = holder.querySelector(".cijh-datahost[data-k='" + k + "']");
+      try { buildData(host, p); } catch (e) { dbg("BUILD", "failed: " + (e && e.message)); host.innerHTML = "<div class='cijh-think'>Could not draw the results (" + esc(e && e.message) + ").</div>"; }
     });
+    if (fin) { var l = $("cijh-log"); l.scrollTop = Math.max(0, holder.offsetTop - l.offsetTop - 10); } else scroll();
   }
   function poll(holder, mgId, tries) {
     return ace("get-message-group", {chat_id: chatId, message_group_id: mgId}).then(function (r) {
       var mg = (results(r)[0] || {}).message_group || results(r)[0] || {};
-      renderMessages(mg, holder);
       var st = mg.status && (mg.status.status || mg.status.id || mg.status);
-      if (/DONE|COMPLETE|FAIL|ERROR|CANCEL/i.test(String(st))) { dbg("SHAPE", shape(mg, 0)); testFetch(mg); return st; }
+      var fin = /DONE|COMPLETE|FAIL|ERROR|CANCEL/i.test(String(st));
+      renderMessages(mg, holder, fin);
+      if (fin) { dbg("SHAPE", shape(mg, 0)); return st; }
       if (tries > 90) throw new Error("Timed out waiting for Ace");
       return new Promise(function (res) { setTimeout(res, 2000); }).then(function () { return poll(holder, mgId, tries + 1); });
     });
@@ -196,7 +388,7 @@ geotab.addin.ciJhAce = function () {
   }
   return {
     initialize: function (a, s, cb) {
-      api = a;
+      api = a; loadChartJs();
       $("cijh-send").onclick = function () { send($("cijh-input").value); };
       $("cijh-input").onkeydown = function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("cijh-input").value); } };
       $("cijh-new").onclick = function () { if (busy) return; chatId = null; started = false; showHello(); };
