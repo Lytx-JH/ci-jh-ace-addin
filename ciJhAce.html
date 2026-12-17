@@ -96,8 +96,8 @@ geotab.addin.ciJhAce = function () {
   var MAXROWS = 5000;
   function loadChartJs() {
     if (window.Chart) return;
-    var s = document.createElement("script"); s.src = CHARTJS; s.async = true;
-    s.onload = function () { dbg("CHARTJS", "loaded v" + (window.Chart && window.Chart.version)); };
+    var s = document.createElement("script"), t0 = now(); s.src = CHARTJS; s.async = true;
+    s.onload = function () { dbg("CHARTJS", "loaded v" + (window.Chart && window.Chart.version) + " in " + Math.round(now() - t0) + " ms"); };
     s.onerror = function () { dbg("CHARTJS", "FAILED to load, using fallback bars"); };
     document.head.appendChild(s);
   }
@@ -109,6 +109,7 @@ geotab.addin.ciJhAce = function () {
     return isNaN(n) ? null : n;
   }
   function nice(t) { return String(t).replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2"); }
+  function now() { return (window.performance && performance.now) ? performance.now() : new Date().getTime(); }
   function fmt(n) { return (Math.round(n * 100) / 100).toLocaleString(); }
   function slug(t) { return String(t || "ace-results").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").substr(0, 60) || "ace-results"; }
   function today() { var d = new Date(); function z(n) { return (n < 10 ? "0" : "") + n; } return d.getFullYear() + "-" + z(d.getMonth() + 1) + "-" + z(d.getDate()); }
@@ -243,6 +244,7 @@ geotab.addin.ciJhAce = function () {
       return rows;
     }
     function renderFull() {
+      var tt = now();
       var rows = tRows(), pages = Math.max(1, Math.ceil(rows.length / T.per));
       if (T.page >= pages) T.page = pages - 1; if (T.page < 0) T.page = 0;
       var sl = rows.slice(T.page * T.per, (T.page + 1) * T.per);
@@ -253,6 +255,7 @@ geotab.addin.ciJhAce = function () {
       fullEl.querySelector(".cijh-pinfo").textContent = rows.length ? "Rows " + (T.page * T.per + 1) + " to " + (T.page * T.per + sl.length) + " of " + rows.length + (T.q ? " (filtered from " + S.all.length + ")" : "") : "No matching rows";
       fullEl.querySelector(".cijh-prev").disabled = T.page <= 0;
       fullEl.querySelector(".cijh-next").disabled = T.page >= pages - 1;
+      dbg("TIMING", "table render (page of " + sl.length + ", from " + S.all.length + " rows" + (T.q ? ", filtered" : "") + (T.sort >= 0 ? ", sorted" : "") + ") " + (now() - tt).toFixed(1) + " ms");
       Array.prototype.forEach.call(fullEl.querySelectorAll("th"), function (th) {
         th.onclick = function () { var i = +th.getAttribute("data-i"); if (T.sort === i) T.dir = -T.dir; else { T.sort = i; T.dir = 1; } T.page = 0; renderFull(); };
       });
@@ -273,7 +276,7 @@ geotab.addin.ciJhAce = function () {
     function refresh() {
       ctxEl.textContent = ctxText();
       actEl.innerHTML = "";
-      if (canChart && !timeMode && S.full && S.shown < S.all.length) mkBtn("Show next 10", function () { S.shown = Math.min(S.shown + 10, S.all.length); refresh(); draw(); });
+      if (canChart && !timeMode && S.full && S.shown < S.all.length) mkBtn("Show next 10", function () { var tn = now(); S.shown = Math.min(S.shown + 10, S.all.length); refresh(); draw(); dbg("TIMING", "show next 10 -> " + S.shown + " bars " + (now() - tn).toFixed(1) + " ms"); });
       if (canChart && !timeMode && S.shown > 10) mkBtn("Back to top 10", function () { S.shown = 10; refresh(); draw(); });
       mkBtn(T.open ? "Hide full table" : "View full table (" + S.all.length.toLocaleString() + " rows)", function () { openFull(); refresh(); });
       mkBtn(S.csv ? "Download all " + (S.capped ? "" : S.all.length.toLocaleString() + " ") + "rows (CSV)" : "Download results (CSV)", function () {
@@ -291,21 +294,23 @@ geotab.addin.ciJhAce = function () {
       if (T.open && fullEl.querySelector(".cijh-tw")) renderFull();
     }
     dbg("ROWS", "preview=" + S.all.length + " total=" + ctx.totalRows + " lab=" + lab + " val=" + val + " mode=" + (timeMode ? "line" : "bar") + " chartjs=" + (!!window.Chart));
-    draw(); refresh();
+    var tf = now(); draw(); refresh(); dbg("TIMING", "first draw+refresh (10 preview rows) " + (now() - tf).toFixed(1) + " ms");
 
     // ---- fetch the full result file ----
     if (ctx.url) {
-      var t0 = new Date().getTime();
+      var t0 = now();
       fetch(ctx.url).then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); }).then(function (t) {
-        var rows = parseCSV(t);
+        var tp = now(), rows = parseCSV(t);
         if (rows.length < 2) throw new Error("empty file");
         var hdr = rows[0], out = [], j, o;
         for (i = 1; i < rows.length && out.length < MAXROWS; i++) { o = {}; for (j = 0; j < hdr.length; j++) o[hdr[j]] = rows[i][j] === undefined ? "" : rows[i][j]; out.push(o); }
+        var parseMs = now() - tp;
         S.csv = t;
         S.capped = rows.length - 1 > MAXROWS;
         if ((!canChart || (out[0].hasOwnProperty(lab) && out[0].hasOwnProperty(val)))) { S.all = out; S.cols = hdr; S.full = true; }
-        dbg("FETCH", "ok rows=" + out.length + " full=" + S.full + " ms=" + (new Date().getTime() - t0));
-        draw(); refresh();
+        dbg("FETCH", "ok rows=" + out.length + " full=" + S.full + " download_ms=" + Math.round(tp - t0) + " csv_chars=" + t.length);
+        var tr = now(); draw(); refresh();
+        dbg("TIMING", "csv parse+objects " + parseMs.toFixed(1) + " ms; redraw after full data " + (now() - tr).toFixed(1) + " ms");
       }).catch(function (e) { dbg("FETCH", "FAILED " + (e && e.message)); ctxEl.textContent = ctxText().replace(" Loading the rest...", ""); });
     }
   }
@@ -366,15 +371,15 @@ geotab.addin.ciJhAce = function () {
       var mg = (results(r)[0] || {}).message_group || results(r)[0] || {};
       var st = mg.status && (mg.status.status || mg.status.id || mg.status);
       var fin = /DONE|COMPLETE|FAIL|ERROR|CANCEL/i.test(String(st));
-      renderMessages(mg, holder, fin);
-      if (fin) { dbg("SHAPE", shape(mg, 0)); return st; }
+      var trm = now(); renderMessages(mg, holder, fin);
+      if (fin) { dbg("TIMING", "Ace wait, Send to answer " + ((now() - (window.__cijhT0 || now())) / 1000).toFixed(1) + " s"); dbg("TIMING", "render at DONE (headline, chart, buttons) " + (now() - trm).toFixed(1) + " ms"); dbg("SHAPE", shape(mg, 0)); return st; }
       if (tries > 90) throw new Error("Timed out waiting for Ace");
       return new Promise(function (res) { setTimeout(res, 2000); }).then(function () { return poll(holder, mgId, tries + 1); });
     });
   }
   function send(q) {
     q = (q || "").trim(); if (!q || busy) return;
-    busy = true; lastPrompt = q; $("cijh-send").disabled = true;
+    window.__cijhT0 = now(); busy = true; lastPrompt = q; $("cijh-send").disabled = true;
     if (!started) { $("cijh-log").innerHTML = ""; started = true; }
     add("cijh-user", esc(q)); $("cijh-input").value = "";
     var holder = add("cijh-ace", "<span class='cijh-think'>Thinking...</span>");
