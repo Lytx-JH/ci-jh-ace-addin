@@ -43,7 +43,7 @@
     <textarea id="cijh-input" placeholder="Ask Ace about your fleet..."></textarea>
     <button class="cijh-btn cijh-primary" id="cijh-send">Send</button>
   </div>
-  <div class="cijh-foot">Powered by Geotab Ace through your Lytx+Geotab session. AI answers can be wrong, so verify important results.</div>
+  <div class="cijh-foot">Powered by Geotab Ace through your Lytx+Geotab session. Ace answers questions using your Geotab telematics data (trips, vehicles, fuel, maintenance and more). Lytx Driver Safety data isn't available here. AI answers can be wrong, so please verify important results.</div>
   <div class="cijh-debug" id="cijh-dbg"></div>
 </div>
 <script>
@@ -155,12 +155,27 @@ geotab.addin.ciJhAce = function () {
     Array.prototype.forEach.call(holder.querySelectorAll(".cijh-follow"), function (b) { b.onclick = function () { send(b.getAttribute("data-q")); }; });
     scroll();
   }
+  function testFetch(mg) {
+    msgList(mg).forEach(function (m) {
+      var u = m && m.signed_urls && m.signed_urls[0];
+      if (m && m.preview_array) dbg("ROWS", "preview=" + m.preview_array.length + " total_row_count=" + m.total_row_count + " total_rows=" + m.total_rows);
+      if (typeof u !== "string" || !/^https:/.test(u) || window.__cijhFetched === u) return;
+      window.__cijhFetched = u;
+      var t0 = new Date().getTime();
+      try {
+        fetch(u).then(function (r) {
+          var ct = r.headers.get("content-type");
+          return r.text().then(function (t) { dbg("FETCH", "ok status=" + r.status + " type=" + ct + " chars=" + t.length + " ms=" + (new Date().getTime() - t0) + " lines=" + t.split("\n").length + " head=" + t.substr(0, 160).replace(/\n/g, " | ")); });
+        }).catch(function (e) { dbg("FETCH", "FAILED " + (e && e.message)); });
+      } catch (e2) { dbg("FETCH", "THREW " + (e2 && e2.message)); }
+    });
+  }
   function poll(holder, mgId, tries) {
     return ace("get-message-group", {chat_id: chatId, message_group_id: mgId}).then(function (r) {
       var mg = (results(r)[0] || {}).message_group || results(r)[0] || {};
       renderMessages(mg, holder);
       var st = mg.status && (mg.status.status || mg.status.id || mg.status);
-      if (/DONE|COMPLETE|FAIL|ERROR|CANCEL/i.test(String(st))) { dbg("SHAPE", shape(mg, 0)); return st; }
+      if (/DONE|COMPLETE|FAIL|ERROR|CANCEL/i.test(String(st))) { dbg("SHAPE", shape(mg, 0)); testFetch(mg); return st; }
       if (tries > 90) throw new Error("Timed out waiting for Ace");
       return new Promise(function (res) { setTimeout(res, 2000); }).then(function () { return poll(holder, mgId, tries + 1); });
     });
