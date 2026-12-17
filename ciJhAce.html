@@ -35,6 +35,15 @@
 .cijh-full{margin-top:10px;border:1px solid #dde2ea;border-radius:8px;padding:8px;background:#fff}
 .cijh-full input{border:1px solid #c5ccd8;border-radius:6px;padding:5px 8px;font-size:13px;width:220px}
 .cijh-frow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;font-size:12px;color:#5a6577}
+.cijh-prog{padding:2px 0}
+.cijh-pline{display:flex;align-items:center;gap:8px;font-size:14px}
+.cijh-ptxt{flex:1}
+.cijh-pel{color:#5a6577;font-variant-numeric:tabular-nums;font-size:13px}
+.cijh-pdot{width:9px;height:9px;border-radius:50%;background:#1a56c4;animation:cijhpulse 1.2s ease-in-out infinite;flex:none}
+.cijh-pbar{height:6px;background:#e6efff;border-radius:3px;overflow:hidden;margin:8px 0 4px}
+.cijh-pfill{height:100%;width:0;background:#1a56c4;transition:width 1s linear}
+@keyframes cijhpulse{0%,100%{opacity:.35}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.cijh-pdot{animation:none}.cijh-pfill{transition:none}}
 .cijh-bar{display:flex;gap:8px;margin-top:10px}
 .cijh-bar textarea{flex:1;resize:none;height:46px;border:1px solid #c5ccd8;border-radius:8px;padding:10px;font-size:14px;font-family:inherit}
 .cijh-foot{font-size:11px;color:#8a93a3;margin-top:6px}
@@ -58,7 +67,8 @@
 </div>
 <script>
 geotab.addin.ciJhAce = function () {
-  var api, lastPrompt = '', chatId = null, busy = false, started = false;
+  var api, lastPrompt = '', chatId = null, busy = false, started = false, activeRun = null;
+  var MAXPOLLS = window.CIJH_MAXPOLLS || 90; // 90 polls x 2 s = about 3 minutes
   var SUGG = ["How many trips did my fleet complete yesterday?", "Which vehicles had the most idling this week?", "Show the top 10 vehicles by distance driven last month", "Which drivers had the most harsh braking events this month?"];
 
   function $(id) { return document.getElementById(id); }
@@ -93,7 +103,7 @@ geotab.addin.ciJhAce = function () {
   }
   function results(r) {
     var a = r && (r.apiResult || r); var rs = a && a.results;
-    if (a && a.errors && a.errors.length && !(rs && rs.length)) throw new Error(JSON.stringify(a.errors).substr(0, 300));
+    if (a && a.errors && a.errors.length && !(rs && rs.length)) throw new Error(a.errors.map(function (x) { return x && (x.message || x.name) ? (x.message || x.name) : JSON.stringify(x); }).join("; ").substr(0, 300));
     return rs || [];
   }
   function scroll() { var l = $("cijh-log"); l.scrollTop = l.scrollHeight; }
@@ -514,7 +524,8 @@ geotab.addin.ciJhAce = function () {
         follow += "</div>";
       }
     });
-    holder.innerHTML = (html + follow) || "<span class='cijh-think'>Ace is working on it...</span>";
+    if (fin) holder.innerHTML = html + follow;
+    else { var body = holder.querySelector(".cijh-body"); if (body) body.innerHTML = html; else holder.innerHTML = html || "<span class='cijh-think'>Ace is working on it...</span>"; }
     Array.prototype.forEach.call(holder.querySelectorAll(".cijh-follow"), function (b) { b.onclick = function () { send(b.getAttribute("data-q")); }; });
     pending.forEach(function (p, k) {
       var host = holder.querySelector(".cijh-datahost[data-k='" + k + "']");
@@ -522,37 +533,92 @@ geotab.addin.ciJhAce = function () {
     });
     if (fin) { var l = $("cijh-log"); l.scrollTop = Math.max(0, holder.offsetTop - l.offsetTop - 10); } else scroll();
   }
-  function poll(holder, mgId, tries) {
+  // ---- waiting for Ace: progress line, estimated bar, elapsed time, cancel ----
+  function progressHtml() {
+    return "<div class='cijh-prog'><div class='cijh-pline'><span class='cijh-pdot'></span><span class='cijh-ptxt' role='status' aria-live='polite'>Sending your question to Ace...</span>" +
+      "<span class='cijh-pel' aria-hidden='true'>0 s</span><button class='cijh-btn cijh-sm cijh-pcancel' title='Stop waiting (Esc)'>Cancel</button></div>" +
+      "<div class='cijh-pbar' aria-hidden='true'><div class='cijh-pfill'></div></div>" +
+      "<div class='cijh-think'>Most answers take 30 to 70 seconds. The bar is an estimate, not Ace's real progress.</div></div><div class='cijh-body'></div>";
+  }
+  function stageText(e) {
+    return e < 4 ? "Sending your question to Ace..." : e < 45 ? "Ace is working on your question..." : e < 90 ? "Still working. Larger questions take longer..." :
+      e < 150 ? "This is taking longer than usual. You can keep waiting or cancel." : "Still no answer. Consider cancelling and trying a simpler question.";
+  }
+  function startProgress(run, holder, q) {
+    var txt = holder.querySelector(".cijh-ptxt"), el = holder.querySelector(".cijh-pel"), fill = holder.querySelector(".cijh-pfill"), btn = holder.querySelector(".cijh-pcancel");
+    btn.onclick = function () { cancelRun(run, holder, q); };
+    function tick() {
+      var e = (now() - run.t0) / 1000;
+      el.textContent = (e < 60 ? Math.floor(e) + " s" : Math.floor(e / 60) + " min " + Math.floor(e % 60) + " s");
+      fill.style.width = (92 * (1 - Math.exp(-e / 40))).toFixed(1) + "%";
+      var t = stageText(e); if (txt.textContent !== t) txt.textContent = t;
+    }
+    tick(); run.timer = setInterval(tick, 1000);
+  }
+  function stopProgress(run) { if (run.timer) { clearInterval(run.timer); run.timer = null; } }
+  function cancelRun(run, holder, q) {
+    if (!run || run.cancelled || run.done) return;
+    run.cancelled = true; stopProgress(run);
+    chatId = null; // Ace may still be busy with the old request, so the next question starts a fresh conversation
+    holder.innerHTML = "<div>Stopped waiting for Ace.</div><div class='cijh-think' style='margin-top:4px'>Ace may still finish this request in the background. Your next question starts a fresh conversation.</div>" +
+      "<div style='margin-top:8px'><button class='cijh-btn cijh-sm cijh-retry'>Ask again</button></div>";
+    var rb = holder.querySelector(".cijh-retry"); if (rb) rb.onclick = function () { send(q); };
+    if (activeRun === run) activeRun = null;
+    busy = false; $("cijh-send").disabled = false; try { $("cijh-input").focus(); } catch (e) {}
+    dbg("TIMING", "cancelled after " + ((now() - run.t0) / 1000).toFixed(1) + " s");
+  }
+  function showError(holder, q, e) {
+    var msg = String(e && (e.message || e.name) || e), slow = /timed out|timeout/i.test(msg);
+    holder.innerHTML = "<div>" + (slow ? "Ace is taking longer than usual (over 3 minutes), so I stopped waiting." : "Ace could not answer this one.") + "</div>" +
+      (slow ? "" : "<div class='cijh-think' style='margin-top:4px'>" + esc(msg.substr(0, 200)) + "</div>") +
+      "<div style='margin-top:8px'><button class='cijh-btn cijh-sm cijh-retry'>Try again</button></div>";
+    var rb = holder.querySelector(".cijh-retry"); if (rb) rb.onclick = function () { send(q); };
+    if (slow) chatId = null;
+  }
+  function poll(run, holder, mgId, tries) {
+    if (run.cancelled) return Promise.resolve("CANCELLED");
     return ace("get-message-group", {chat_id: chatId, message_group_id: mgId}).then(function (r) {
+      if (run.cancelled) return "CANCELLED";
       var mg = (results(r)[0] || {}).message_group || results(r)[0] || {};
       var st = mg.status && (mg.status.status || mg.status.id || mg.status);
       var fin = /DONE|COMPLETE|FAIL|ERROR|CANCEL/i.test(String(st));
+      if (fin) { run.done = true; stopProgress(run); }
       var trm = now(); renderMessages(mg, holder, fin);
-      if (fin) { dbg("TIMING", "Ace wait, Send to answer " + ((now() - (window.__cijhT0 || now())) / 1000).toFixed(1) + " s"); dbg("TIMING", "render at DONE (headline, chart, buttons) " + (now() - trm).toFixed(1) + " ms"); if (DEBUG) dbg("SHAPE", shape(mg, 0)); return st; }
-      if (tries > 90) throw new Error("Timed out waiting for Ace");
-      return new Promise(function (res) { setTimeout(res, 2000); }).then(function () { return poll(holder, mgId, tries + 1); });
+      if (fin) { dbg("TIMING", "Ace wait, Send to answer " + ((now() - run.t0) / 1000).toFixed(1) + " s"); dbg("TIMING", "render at DONE (headline, chart, buttons) " + (now() - trm).toFixed(1) + " ms"); if (DEBUG) dbg("SHAPE", shape(mg, 0)); return st; }
+      if (tries > MAXPOLLS) throw new Error("Timed out waiting for Ace");
+      return new Promise(function (res) { setTimeout(res, 2000); }).then(function () { return poll(run, holder, mgId, tries + 1); });
     });
   }
   function send(q) {
     q = (q || "").trim(); if (!q || busy) return;
-    window.__cijhT0 = now(); busy = true; lastPrompt = q; $("cijh-send").disabled = true;
+    var run = {cancelled: false, done: false, timer: null, t0: now(), failed: false};
+    activeRun = run; busy = true; lastPrompt = q; $("cijh-send").disabled = true;
     if (!started) { $("cijh-log").innerHTML = ""; started = true; }
     add("cijh-user", esc(q)); $("cijh-input").value = "";
-    var holder = add("cijh-ace", "<span class='cijh-think'>Thinking...</span>");
-    ensureChat().then(function () { return ace("send-prompt", {chat_id: chatId, prompt: q}); }).then(function (r) {
+    var holder = add("cijh-ace", progressHtml());
+    startProgress(run, holder, q);
+    ensureChat().then(function () { if (run.cancelled) return null; return ace("send-prompt", {chat_id: chatId, prompt: q}); }).then(function (r) {
+      if (run.cancelled || !r) return "CANCELLED";
       var x = results(r)[0] || {}; var id = x.message_group_id || (x.message_group && x.message_group.id) || x.id;
       if (!id) throw new Error("No message group id returned");
-      return poll(holder, id, 0);
+      return poll(run, holder, id, 0);
     }).catch(function (e) {
-      holder.innerHTML = "Sorry, Ace could not answer: " + esc(e && (e.message || e.name || JSON.stringify(e)));
-    }).then(function () { busy = false; $("cijh-send").disabled = false; });
+      if (run.cancelled) return;
+      run.failed = true; stopProgress(run); showError(holder, q, e);
+    }).then(function () {
+      if (run.cancelled) return;
+      stopProgress(run); if (activeRun === run) activeRun = null; busy = false; $("cijh-send").disabled = false;
+    });
   }
   return {
     initialize: function (a, s, cb) {
       api = a; loadChartJs();
       $("cijh-send").onclick = function () { send($("cijh-input").value); };
-      $("cijh-input").onkeydown = function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("cijh-input").value); } };
-      $("cijh-new").onclick = function () { if (busy) return; chatId = null; started = false; try { if (window.Chart && window.Chart.instances) Object.keys(window.Chart.instances).forEach(function (k) { window.Chart.instances[k].destroy(); }); } catch (e) {} showHello(); };
+      $("cijh-input").onkeydown = function (e) {
+        if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("cijh-input").value); }
+        else if (e.key === "Escape" && activeRun) { var h = $("cijh-log").querySelector(".cijh-ace:last-child"); if (h) cancelRun(activeRun, h, lastPrompt); }
+      };
+      $("cijh-new").onclick = function () { if (activeRun) { var h = $("cijh-log").querySelector(".cijh-ace:last-child"); if (h) cancelRun(activeRun, h, lastPrompt); } chatId = null; started = false; try { if (window.Chart && window.Chart.instances) Object.keys(window.Chart.instances).forEach(function (k) { window.Chart.instances[k].destroy(); }); } catch (e) {} showHello(); };
       $("cijh-debugbtn").style.display = DEBUG ? "" : "none";
       $("cijh-debugbtn").onclick = function () { var d = $("cijh-dbg"); d.style.display = d.style.display === "block" ? "none" : "block"; };
       showHello(); cb();
