@@ -200,7 +200,7 @@ geotab.addin.ciJhAce = function () {
     }
     function totals() {
       var tot = 0, top = 0, ok = true;
-      S.all.forEach(function (r, i) { var n = num(r[val]); if (n === null || n < 0) { ok = false; return; } tot += n; if (i < S.shown) top += n; });
+      S.all.forEach(function (r, i) { var n = num(r[val]); if (n === null) n = 0; if (n < 0) { ok = false; return; } tot += n; if (i < S.shown) top += n; });
       return ok && tot > 0 ? {tot: tot, top: top} : null;
     }
     function drawShare() {
