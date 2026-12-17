@@ -71,9 +71,18 @@ geotab.addin.ciJhAce = function () {
     if (typeof o === "string") return "str(" + o.length + (/^https?:/.test(o) ? ",url" : "") + ")";
     return typeof o;
   }
+  // Debug is off unless the add-in link has &debug=1. Even then, account fields, e-mails and link query strings are redacted.
+  var DEBUG = /[?&]debug=1/.test(window.location.search);
+  function redact(t) {
+    return String(t).replace(/"user_credentials"\s*:\s*\{[^}]*\}/g, '"user_credentials":"[redacted]"')
+      .replace(/https?:\/\/[^\s"']+/g, function (u) { return u.split("?")[0] + (u.indexOf("?") >= 0 ? "?[redacted]" : ""); })
+      .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, "[email]");
+  }
   function dbg(label, o) {
+    if (!DEBUG) return;
     var el = $("cijh-dbg"); if (!el) return;
     var t; try { t = typeof o === "string" ? o : JSON.stringify(o); } catch (e) { t = String(o); }
+    t = redact(t);
     el.textContent += "[" + new Date().toISOString().substr(11, 8) + "] " + label + ": " + (t || "").substr(0, label === "SHAPE" ? 6000 : 1500) + "\n";
   }
   function ace(fn, params) {
@@ -92,7 +101,8 @@ geotab.addin.ciJhAce = function () {
     var d = document.createElement("div"); d.className = "cijh-msg " + cls; d.innerHTML = html;
     $("cijh-log").appendChild(d); scroll(); return d;
   }
-  var CHARTJS = "https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js";
+  var CHARTJS = "vendor/chart.4.4.7.umd.min.js"; // self-hosted copy (MIT licence in vendor/), pinned and integrity-checked
+  var CHARTJS_SRI = "sha384-vsrfeLOOY6KuIYKDlmVH5UiBmgIdB1oEf7p01YgWHuqmOHfZr374+odEv96n9tNC";
   var MAXROWS = 5000;
   // Feature switch: set to false to turn off multi-line / stacked charts (behaves exactly like v0.1.0 single-series).
   var MULTI_SERIES = true;
@@ -100,7 +110,7 @@ geotab.addin.ciJhAce = function () {
   var PALETTE = ["#1a56c4", "#e8710a", "#2a9d8f", "#9b5de5", "#d62828", "#b08900", "#577590", "#6a994e"];
   function loadChartJs() {
     if (window.Chart) return;
-    var s = document.createElement("script"), t0 = now(); s.src = CHARTJS; s.async = true;
+    var s = document.createElement("script"), t0 = now(); s.src = CHARTJS; s.integrity = CHARTJS_SRI; s.crossOrigin = "anonymous"; s.async = true;
     s.onload = function () { dbg("CHARTJS", "loaded v" + (window.Chart && window.Chart.version) + " in " + Math.round(now() - t0) + " ms"); };
     s.onerror = function () { dbg("CHARTJS", "FAILED to load, using fallback bars"); };
     document.head.appendChild(s);
@@ -114,6 +124,12 @@ geotab.addin.ciJhAce = function () {
   }
   function nice(t) { return String(t).replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2"); }
   function now() { return (window.performance && performance.now) ? performance.now() : new Date().getTime(); }
+  // Only measures that can sensibly be added up get a "share of total" card (not averages, rates, speeds, scores...).
+  function additive(name) {
+    var n = String(name).toLowerCase();
+    if (/(avg|average|mean|median|rate|percent|pct|ratio|per[ _]|speed|score|mpg|efficien|max|min|%)/.test(n)) return false;
+    return /(distance|mile|km|trip|count|total|hour|minute|duration|time|event|exception|fuel|gallon|liter|cost|amount|number|stop|idl|violation|sum)/.test(n);
+  }
   function fmt(n) { return (Math.round(n * 100) / 100).toLocaleString(); }
   function slug(t) { return String(t || "ace-results").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").substr(0, 60) || "ace-results"; }
   function today() { var d = new Date(); function z(n) { return (n < 10 ? "0" : "") + n; } return d.getFullYear() + "-" + z(d.getMonth() + 1) + "-" + z(d.getDate()); }
@@ -198,7 +214,7 @@ geotab.addin.ciJhAce = function () {
       "<div class='cijh-full' style='display:none'></div>";
     function Q(sel) { return el.querySelector(sel); }
     var titleEl = Q(".cijh-ctitle"), wrap = Q(".cijh-cwrap"), ctxEl = Q(".cijh-ctx"), shareEl = Q(".cijh-share"), actEl = Q(".cijh-actions"), hintEl = Q(".cijh-hint"), fullEl = Q(".cijh-full");
-    S.md = null; S.stacked = false; S.failed = false;
+    S.md = null; S.stacked = false; S.failed = false; S.charts = [];
 
     function dupLabels(rows) { var seen = {}, i; for (i = 0; i < rows.length; i++) { var k = String(rows[i][lab]); if (seen[k]) return true; seen[k] = 1; } return false; }
     function detectMulti() {
@@ -241,12 +257,45 @@ geotab.addin.ciJhAce = function () {
       if (ok) r.sort(function (a, b) { return Date.parse(a[lab]) - Date.parse(b[lab]); });
       return r;
     }
+    function drawSmall(md) {
+      var t0m = now();
+      if (!window.Chart) {
+        wrap.style.height = "auto";
+        wrap.innerHTML = "<div class='cijh-think'>Totals per measure (chart library unavailable):</div>" + barsHtml(md.names.map(nice), md.names.map(function (n) { return md.series[n].sum; }));
+        return;
+      }
+      wrap.style.height = "auto";
+      wrap.innerHTML = md.names.map(function (n, i) { return "<div style='position:relative;height:" + (i === md.names.length - 1 ? 190 : 140) + "px;margin-bottom:6px'><canvas></canvas></div>"; }).join("");
+      var cvs = wrap.querySelectorAll("canvas");
+      md.names.forEach(function (n, i) {
+        var sr = md.series[n], col = PALETTE[i % PALETTE.length], last = (i === md.names.length - 1);
+        var data = md.labels.map(function (l) { var v = sr.pts[l]; return v === undefined ? null : v; });
+        S.charts.push(new window.Chart(cvs[i], {
+          type: "line", data: {labels: md.labels, datasets: [{label: nice(n), data: data, borderColor: col, backgroundColor: col, borderWidth: 2, tension: 0, fill: false, spanGaps: true, pointRadius: md.labels.length > 40 ? 0 : 2}]},
+          options: {responsive: true, maintainAspectRatio: false, animation: {duration: 250}, interaction: {mode: "index", intersect: false},
+            plugins: {legend: {display: false}, title: {display: true, text: nice(n), align: "start", font: {size: 12, weight: "600"}}, tooltip: {callbacks: {label: function (cx) { return " " + cx.dataset.label + ": " + fmt(cx.parsed.y); }}}},
+            scales: {x: {ticks: {display: last}}, y: {beginAtZero: true, grid: {color: "#eef2f9"}}}},
+          plugins: [WHITEBG]
+        }));
+      });
+      dbg("TIMING", "small multiples " + md.names.length + " measures x " + md.labels.length + " points " + (now() - t0m).toFixed(1) + " ms");
+    }
+    function chartImage() {
+      if (S.chart) return S.chart.toBase64Image("image/png", 1);
+      var cs = S.charts; if (!cs.length) return null;
+      var w = 0, h = 0; cs.forEach(function (c) { w = Math.max(w, c.canvas.width); h += c.canvas.height; });
+      var cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+      var cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, w, h);
+      var y = 0; cs.forEach(function (c) { cx.drawImage(c.canvas, 0, y); y += c.canvas.height; });
+      return cv.toDataURL("image/png");
+    }
     function drawMulti(md) {
+      if (md.kind === "wide") { drawSmall(md); return; }
       var t0m = now(), stacked = S.stacked;
       var datasets = md.names.map(function (n, i) {
         var sr = md.series[n], col = PALETTE[i % PALETTE.length];
         return {label: md.kind === "wide" ? nice(n) : n, data: md.labels.map(function (l) { var v = sr.pts[l]; return v === undefined ? (stacked ? 0 : null) : v; }),
-          borderColor: col, backgroundColor: col, borderWidth: 2, tension: 0.25, fill: false, spanGaps: true, pointRadius: md.labels.length > 40 ? 0 : 2, stack: stacked ? "s" : undefined};
+          borderColor: col, backgroundColor: col, borderWidth: 2, tension: 0, fill: false, spanGaps: true, pointRadius: md.labels.length > 40 ? 0 : 2, stack: stacked ? "s" : undefined};
       });
       if (window.Chart) {
         try {
@@ -269,6 +318,7 @@ geotab.addin.ciJhAce = function () {
       if (!canChart) { titleEl.style.display = "none"; wrap.style.display = "none"; return; }
       titleEl.style.display = ""; wrap.style.display = ""; titleEl.textContent = title;
       if (S.chart) { try { S.chart.destroy(); } catch (e0) {} S.chart = null; }
+      S.charts.forEach(function (c) { try { c.destroy(); } catch (e1) {} }); S.charts = [];
       S.md = timeMode ? multiData() : null;
       if (timeMode && !S.full && !S.failed && ((S.md && S.md.kind === "long") || dupLabels(S.all))) {
         wrap.style.height = "60px"; wrap.innerHTML = "<div class='cijh-think' style='padding:18px 0'>Loading all data for this chart...</div>"; S.md = null; return;
@@ -276,7 +326,7 @@ geotab.addin.ciJhAce = function () {
       if (S.md) { drawMulti(S.md); return; }
       var rows = chartRows(), labels = rows.map(function (r) { return String(r[lab]); }), data = rows.map(function (r) { var n = num(r[val]); return n === null ? (timeMode ? null : 0) : n; });
       if (S.chart) { try { S.chart.destroy(); } catch (e) {} S.chart = null; }
-      var datasets = [{label: valName, data: data, backgroundColor: "#1a56c4", borderColor: "#1a56c4", borderRadius: 3, tension: 0.25, fill: false, pointRadius: data.length > 40 ? 0 : 3}];
+      var datasets = [{label: valName, data: data, backgroundColor: "#1a56c4", borderColor: "#1a56c4", borderRadius: 3, tension: 0, fill: false, pointRadius: data.length > 40 ? 0 : 3}];
       var tr = timeMode ? trendOf(data) : null;
       if (tr) datasets.push({label: "Trend (linear)", data: tr.pts, borderColor: "#e8710a", borderWidth: 2, borderDash: [7, 6], pointRadius: 0, pointHoverRadius: 0, fill: false, tension: 0});
       if (window.Chart) {
@@ -305,11 +355,11 @@ geotab.addin.ciJhAce = function () {
     }
     function drawShare() {
       if (S.donut) { try { S.donut.destroy(); } catch (e) {} S.donut = null; }
-      var t = (canChart && !timeMode && S.full && S.all.length > S.shown) ? totals() : null;
+      var t = (canChart && !timeMode && additive(val) && S.full && S.all.length > S.shown) ? totals() : null;
       if (!t) { shareEl.style.display = "none"; return; }
       var pct = Math.round(t.top / t.tot * 1000) / 10, rest = S.all.length - S.shown;
       shareEl.style.display = "flex";
-      shareEl.innerHTML = "<div class='cijh-dwrap'></div><div><b>Top " + S.shown + " vs the rest.</b> The top " + S.shown + " account for <b>" + pct + "%</b> of the total " + esc(valName) + " (" + esc(fmt(t.top)) + " of " + esc(fmt(t.tot)) + "). The other " + rest + " result" + (rest === 1 ? "" : "s") + " make up " + (Math.round((100 - pct) * 10) / 10) + "%.</div>";
+      shareEl.innerHTML = "<div class='cijh-dwrap'></div><div><b>Top " + S.shown + " vs the rest.</b> The top " + S.shown + " account for <b>" + pct + "%</b> of the total " + esc(valName.replace(/^Total /i, "")) + " (" + esc(fmt(t.top)) + " of " + esc(fmt(t.tot)) + "). The other " + rest + " result" + (rest === 1 ? "" : "s") + " make up " + (Math.round((100 - pct) * 10) / 10) + "%.</div>";
       var dw = shareEl.querySelector(".cijh-dwrap");
       if (window.Chart) {
         try {
@@ -327,6 +377,7 @@ geotab.addin.ciJhAce = function () {
     function ctxText() {
       var n = S.all.length, tr = ctx.totalRows || n;
       if (!canChart) return tr > n && !S.full ? "Showing the first " + n + " of " + tr + " results." : "";
+      if (timeMode && S.md && S.md.kind === "wide") return S.md.names.length + " measures over " + S.md.labels.length + " data points, each on its own scale.";
       if (timeMode && S.md) return S.md.names.length + " series" + (S.md.totalSeries > S.md.names.length ? " (top " + S.md.names.length + " of " + S.md.totalSeries + " by total)" : "") + " over " + S.md.labels.length + " data points.";
       if (timeMode) {
         var t = trendOf(chartRows().map(function (r) { return num(r[val]); })), msg = n + " data point" + (n === 1 ? "" : "s") + ".";
@@ -382,7 +433,7 @@ geotab.addin.ciJhAce = function () {
       actEl.innerHTML = "";
       if (canChart && !timeMode && S.full && S.shown < S.all.length) mkBtn("Show next 10", function () { var tn = now(); S.shown = Math.min(S.shown + 10, S.all.length); refresh(); draw(); dbg("TIMING", "show next 10 -> " + S.shown + " bars " + (now() - tn).toFixed(1) + " ms"); });
       if (canChart && !timeMode && S.shown > 10) mkBtn("Back to top 10", function () { S.shown = 10; refresh(); draw(); });
-      if (S.md) mkBtn(S.stacked ? "Show as lines" : "Show as stacked bars", function () { S.stacked = !S.stacked; draw(); refresh(); });
+      if (S.md && S.md.kind !== "wide") mkBtn(S.stacked ? "Show as lines" : "Show as stacked bars", function () { S.stacked = !S.stacked; draw(); refresh(); });
       mkBtn(T.open ? "Hide full table" : "View full table (" + S.all.length.toLocaleString() + " rows)", function () { openFull(); refresh(); });
       mkBtn(S.csv ? "Download all " + (S.capped ? "" : S.all.length.toLocaleString() + " ") + "rows (CSV)" : "Download results (CSV)", function () {
         if (S.csv) {
@@ -391,8 +442,8 @@ geotab.addin.ciJhAce = function () {
         } else if (ctx.url) { window.open(ctx.url, "_blank"); }
         else hint("No downloadable file was returned for this answer.");
       });
-      if (S.chart && S.chart.toBase64Image) mkBtn("Download chart image", function () {
-        try { var a = document.createElement("a"); a.href = S.chart.toBase64Image("image/png", 1); a.download = slug(title) + "-" + today() + ".png"; document.body.appendChild(a); a.click(); setTimeout(function () { document.body.removeChild(a); }, 500); }
+      if (S.chart || S.charts.length) mkBtn("Download chart image", function () {
+        try { var a = document.createElement("a"); a.href = chartImage(); a.download = slug(title) + "-" + today() + ".png"; document.body.appendChild(a); a.click(); setTimeout(function () { document.body.removeChild(a); }, 500); }
         catch (e) { hint("Could not create the image: " + esc(e && e.message)); }
       });
       drawShare();
@@ -477,7 +528,7 @@ geotab.addin.ciJhAce = function () {
       var st = mg.status && (mg.status.status || mg.status.id || mg.status);
       var fin = /DONE|COMPLETE|FAIL|ERROR|CANCEL/i.test(String(st));
       var trm = now(); renderMessages(mg, holder, fin);
-      if (fin) { dbg("TIMING", "Ace wait, Send to answer " + ((now() - (window.__cijhT0 || now())) / 1000).toFixed(1) + " s"); dbg("TIMING", "render at DONE (headline, chart, buttons) " + (now() - trm).toFixed(1) + " ms"); dbg("SHAPE", shape(mg, 0)); return st; }
+      if (fin) { dbg("TIMING", "Ace wait, Send to answer " + ((now() - (window.__cijhT0 || now())) / 1000).toFixed(1) + " s"); dbg("TIMING", "render at DONE (headline, chart, buttons) " + (now() - trm).toFixed(1) + " ms"); if (DEBUG) dbg("SHAPE", shape(mg, 0)); return st; }
       if (tries > 90) throw new Error("Timed out waiting for Ace");
       return new Promise(function (res) { setTimeout(res, 2000); }).then(function () { return poll(holder, mgId, tries + 1); });
     });
@@ -502,6 +553,7 @@ geotab.addin.ciJhAce = function () {
       $("cijh-send").onclick = function () { send($("cijh-input").value); };
       $("cijh-input").onkeydown = function (e) { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("cijh-input").value); } };
       $("cijh-new").onclick = function () { if (busy) return; chatId = null; started = false; try { if (window.Chart && window.Chart.instances) Object.keys(window.Chart.instances).forEach(function (k) { window.Chart.instances[k].destroy(); }); } catch (e) {} showHello(); };
+      $("cijh-debugbtn").style.display = DEBUG ? "" : "none";
       $("cijh-debugbtn").onclick = function () { var d = $("cijh-dbg"); d.style.display = d.style.display === "block" ? "none" : "block"; };
       showHello(); cb();
     },
