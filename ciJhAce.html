@@ -54,10 +54,17 @@ geotab.addin.ciJhAce = function () {
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return {"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;"}[c]; }); }
   function md(s) { return esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>"); }
+  function shape(o, d) {
+    if (o === null) return "null";
+    if (Array.isArray(o)) return "[" + o.length + (o.length && d < 4 ? " of " + shape(o[0], d + 1) : "") + "]";
+    if (typeof o === "object") { if (d > 4) return "{...}"; return "{" + Object.keys(o).map(function (k) { return k + ":" + shape(o[k], d + 1); }).join(", ") + "}"; }
+    if (typeof o === "string") return "str(" + o.length + (/^https?:/.test(o) ? ",url" : "") + ")";
+    return typeof o;
+  }
   function dbg(label, o) {
     var el = $("cijh-dbg"); if (!el) return;
     var t; try { t = typeof o === "string" ? o : JSON.stringify(o); } catch (e) { t = String(o); }
-    el.textContent += "[" + new Date().toISOString().substr(11, 8) + "] " + label + ": " + (t || "").substr(0, 1500) + "\n";
+    el.textContent += "[" + new Date().toISOString().substr(11, 8) + "] " + label + ": " + (t || "").substr(0, label === "SHAPE" ? 6000 : 1500) + "\n";
   }
   function ace(fn, params) {
     var p = {serviceName: "dna-planet-orchestration", functionName: fn, customerData: true, functionParameters: params || {}};
@@ -125,7 +132,7 @@ geotab.addin.ciJhAce = function () {
       var mg = (results(r)[0] || {}).message_group || results(r)[0] || {};
       renderMessages(mg, holder);
       var st = mg.status && (mg.status.status || mg.status.id || mg.status);
-      if (/DONE|COMPLETE|FAIL|ERROR|CANCEL/i.test(String(st))) { return st; }
+      if (/DONE|COMPLETE|FAIL|ERROR|CANCEL/i.test(String(st))) { dbg("SHAPE", shape(mg, 0)); return st; }
       if (tries > 90) throw new Error("Timed out waiting for Ace");
       return new Promise(function (res) { setTimeout(res, 2000); }).then(function () { return poll(holder, mgId, tries + 1); });
     });
