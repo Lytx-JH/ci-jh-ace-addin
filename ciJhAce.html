@@ -184,7 +184,13 @@ geotab.addin.ciJhAce = function () {
     function Q(sel) { return el.querySelector(sel); }
     var wrap = Q(".cijh-cwrap"), ctxEl = Q(".cijh-ctx"), shareEl = Q(".cijh-share"), actEl = Q(".cijh-actions"), hintEl = Q(".cijh-hint"), fullEl = Q(".cijh-full");
 
-    function chartRows() { return timeMode ? S.all.slice(0, 120) : S.all.slice(0, S.shown); }
+    function chartRows() {
+      if (!timeMode) return S.all.slice(0, S.shown);
+      var r = S.all.slice(0, 120);
+      var ok = r.every(function (x) { return !isNaN(Date.parse(x[lab])); });
+      if (ok) r.sort(function (a, b) { return Date.parse(a[lab]) - Date.parse(b[lab]); });
+      return r;
+    }
     function draw() {
       if (!canChart) return;
       var rows = chartRows(), labels = rows.map(function (r) { return String(r[lab]); }), data = rows.map(function (r) { return num(r[val]) || 0; });
@@ -241,7 +247,7 @@ geotab.addin.ciJhAce = function () {
       var n = S.all.length, tr = ctx.totalRows || n;
       if (!canChart) return tr > n && !S.full ? "Showing the first " + n + " of " + tr + " results." : "";
       if (timeMode) {
-        var t = trendOf(S.all.slice(0, 120).map(function (r) { return num(r[val]) || 0; })), msg = n + " data point" + (n === 1 ? "" : "s") + ".";
+        var t = trendOf(chartRows().map(function (r) { return num(r[val]) || 0; })), msg = n + " data point" + (n === 1 ? "" : "s") + ".";
         if (t) { var up = t.slope >= 0, pct = t.start ? Math.round(Math.abs(t.end - t.start) / Math.abs(t.start) * 100) : null; msg += " Trend: " + (Math.abs(t.slope) < 0.005 * Math.max(Math.abs(t.start), 1) ? "roughly flat" : (up ? "rising" : "falling") + " about " + fmt(Math.abs(t.slope)) + " " + valName + " per period" + (pct !== null ? " (" + (up ? "+" : "-") + pct + "% from start to end of the fitted line)" : "")) + "."; }
         return msg;
       }
