@@ -127,11 +127,12 @@ geotab.addin.ciJhAce = function () {
     return Array.isArray(m) ? m : Object.keys(m).map(function (k) { return m[k]; });
   }
   function renderMessages(mg, holder) {
-    var html = "", spec = null;
+    var html = "", spec = null, follow = "";
     msgList(mg).forEach(function (m) { if (m && m.chart_type && m.series && m.series.length) spec = m; });
     msgList(mg).forEach(function (m) {
       var type = String(m.type || m.role || ""), txt = m.content || m.text || m.message || "";
-      if (/user|human|prompt/i.test(type) || (txt && txt === lastPrompt && !m.preview_array)) return;
+      var hasData = m.preview_array && m.preview_array.length;
+      if (!hasData && (/^(userprompt|user|human|prompt)$/i.test(type) || String(m.role) === "user" || (txt && txt === lastPrompt))) return;
       if (m.reasoning) {
         var mo = /outcome[\s:*\-]*([\s\S]*?)(?=\s*\**\s*(understanding|process)\b|$)/i.exec(m.reasoning);
         if (mo && mo[1].trim()) html += "<div style='font-size:16px;font-weight:600;margin-bottom:6px'>" + md(mo[1].trim()) + "</div><details class='cijh-think'><summary>How Ace got this answer</summary>" + md(m.reasoning) + "</details>";
@@ -141,15 +142,15 @@ geotab.addin.ciJhAce = function () {
       if (txt) html += "<div>" + md(txt) + "</div>";
       if (m.preview_array && m.preview_array.length) html += chart(m.preview_array, spec) + table(m.preview_array);
       if (m.suggestions && m.suggestions.length) {
-        html += "<div class='cijh-sugg2'>";
-        m.suggestions.forEach(function (s) { if (s && s.question) html += "<button class='cijh-follow' data-q='" + esc(s.question) + "' style='margin:4px 6px 0 0;padding:5px 10px;border:1px solid #c9d3e6;background:#fff;border-radius:14px;cursor:pointer;font-size:12px'>" + esc(s.question) + "</button>"; });
-        html += "</div>";
+        follow = "<div class='cijh-sugg2' style='margin-top:10px'><div class='cijh-think'>Follow-up questions</div>";
+        m.suggestions.forEach(function (s) { if (s && s.question) follow += "<button class='cijh-follow' data-q='" + esc(s.question) + "' style='margin:4px 6px 0 0;padding:5px 10px;border:1px solid #c9d3e6;background:#fff;border-radius:14px;cursor:pointer;font-size:12px'>" + esc(s.question) + "</button>"; });
+        follow += "</div>";
       }
       if (m.total_row_count > (m.preview_array || []).length) html += "<div class='cijh-think'>Showing first " + (m.preview_array || []).length + " of " + m.total_row_count + " rows.</div>";
       var urls = m.signed_urls || m.charts || m.chart_urls; if (m.download_url) urls = (urls || []).concat([m.download_url]);
       if (urls && urls.length) urls.forEach(function (u) { if (typeof u === "string" && /^https:/.test(u)) html += "<div><a target='_blank' rel='noopener' href='" + esc(u) + "'>Open result file</a></div>"; });
     });
-    holder.innerHTML = html || "<span class='cijh-think'>Ace is working on it...</span>";
+    holder.innerHTML = (html + follow) || "<span class='cijh-think'>Ace is working on it...</span>";
     Array.prototype.forEach.call(holder.querySelectorAll(".cijh-follow"), function (b) { b.onclick = function () { send(b.getAttribute("data-q")); }; });
     scroll();
   }
