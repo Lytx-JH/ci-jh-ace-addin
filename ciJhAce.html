@@ -127,13 +127,14 @@ geotab.addin.ciJhAce = function () {
     return Array.isArray(m) ? m : Object.keys(m).map(function (k) { return m[k]; });
   }
   function renderMessages(mg, holder) {
-    var html = "", spec = null, follow = "";
+    var html = "", spec = null, follow = "", headShown = false;
     msgList(mg).forEach(function (m) { if (m && m.chart_type && m.series && m.series.length) spec = m; });
     msgList(mg).forEach(function (m) {
       var type = String(m.type || m.role || ""), txt = m.content || m.text || m.message || "";
       var hasData = m.preview_array && m.preview_array.length;
       if (!hasData && (/^(userprompt|user|human|prompt)$/i.test(type) || String(m.role) === "user" || (txt && txt === lastPrompt))) return;
-      if (m.reasoning) {
+      if (m.reasoning && !headShown) {
+        headShown = true;
         var mo = /outcome[\s:*\-]*([\s\S]*?)(?=\s*\**\s*(understanding|process)\b|$)/i.exec(m.reasoning);
         if (mo && mo[1].trim()) html += "<div style='font-size:16px;font-weight:600;margin-bottom:6px'>" + md(mo[1].trim()) + "</div><details class='cijh-think'><summary>How Ace got this answer</summary>" + md(m.reasoning) + "</details>";
         else html += "<div class='cijh-think'>" + md(m.reasoning) + "</div>";
