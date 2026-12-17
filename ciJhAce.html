@@ -89,15 +89,17 @@ geotab.addin.ciJhAce = function () {
     rows.slice(0, 200).forEach(function (r) { h += "<tr>" + cols.map(function (c) { var v = r[c]; return "<td>" + esc(typeof v === "object" && v !== null ? JSON.stringify(v) : v) + "</td>"; }).join("") + "</tr>"; });
     return h + "</table></div>";
   }
-  function chart(rows) {
+  function chart(rows, spec) {
     if (!rows || rows.length < 2) return "";
     var cols = Object.keys(rows[0]), lab = null, val = null, i, c;
-    for (i = 0; i < cols.length; i++) { c = cols[i]; if (!lab && typeof rows[0][c] === "string" && !/id$/i.test(c) && !/zone/i.test(c)) lab = c; }
-    for (i = 0; i < cols.length; i++) { c = cols[i]; if (!val && typeof rows[0][c] === "number" && !/id$/i.test(c)) val = c; }
+    var s0 = spec && spec.series && spec.series[0];
+    if (s0 && s0.x_column && s0.y_column && rows[0].hasOwnProperty(s0.x_column) && rows[0].hasOwnProperty(s0.y_column)) { lab = s0.x_column; val = s0.y_column; }
+    for (i = 0; !lab && i < cols.length; i++) { c = cols[i]; if (typeof rows[0][c] === "string" && !/id$/i.test(c) && !/zone/i.test(c)) lab = c; }
+    for (i = 0; !val && i < cols.length; i++) { c = cols[i]; if (typeof rows[0][c] === "number" && !/id$/i.test(c)) val = c; }
     if (!lab || !val) return "";
     var max = 0; rows.forEach(function (r) { if (+r[val] > max) max = +r[val]; });
     if (!(max > 0)) return "";
-    var h = "<div class='cijh-chart'><div style='font-weight:600;margin:10px 0 6px'>" + esc(val.replace(/_/g, " ")) + " by " + esc(lab.replace(/_/g, " ")) + "</div>";
+    var h = "<div class='cijh-chart'><div style='font-weight:600;margin:10px 0 6px'>" + esc((spec && spec.chart_title) || (val.replace(/_/g, " ") + " by " + lab.replace(/_/g, " "))) + "</div>";
     rows.forEach(function (r) {
       var v = +r[val], w = Math.max(1, Math.round(v / max * 100));
       h += "<div style='display:flex;align-items:center;gap:8px;margin:3px 0;font-size:12px'><div style='width:210px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap' title='" + esc(r[lab]) + "'>" + esc(r[lab]) + "</div>" +
@@ -125,7 +127,8 @@ geotab.addin.ciJhAce = function () {
     return Array.isArray(m) ? m : Object.keys(m).map(function (k) { return m[k]; });
   }
   function renderMessages(mg, holder) {
-    var html = "";
+    var html = "", spec = null;
+    msgList(mg).forEach(function (m) { if (m && m.chart_type && m.series && m.series.length) spec = m; });
     msgList(mg).forEach(function (m) {
       var type = String(m.type || m.role || ""), txt = m.content || m.text || m.message || "";
       if (/user|human|prompt/i.test(type) || (txt && txt === lastPrompt && !m.preview_array)) return;
@@ -134,9 +137,9 @@ geotab.addin.ciJhAce = function () {
         if (mo && mo[1].trim()) html += "<div style='font-size:16px;font-weight:600;margin-bottom:6px'>" + md(mo[1].trim()) + "</div><details class='cijh-think'><summary>How Ace got this answer</summary>" + md(m.reasoning) + "</details>";
         else html += "<div class='cijh-think'>" + md(m.reasoning) + "</div>";
       }
-      if (/reason|think/i.test(type)) { if (txt) html += "<div class='cijh-think'>" + md(txt) + "</div>"; return; }
+      if (/reason|think/i.test(type) && !(m.preview_array && m.preview_array.length)) { if (txt) html += "<div class='cijh-think'>" + md(txt) + "</div>"; return; }
       if (txt) html += "<div>" + md(txt) + "</div>";
-      if (m.preview_array && m.preview_array.length) html += chart(m.preview_array) + table(m.preview_array);
+      if (m.preview_array && m.preview_array.length) html += chart(m.preview_array, spec) + table(m.preview_array);
       if (m.suggestions && m.suggestions.length) {
         html += "<div class='cijh-sugg2'>";
         m.suggestions.forEach(function (s) { if (s && s.question) html += "<button class='cijh-follow' data-q='" + esc(s.question) + "' style='margin:4px 6px 0 0;padding:5px 10px;border:1px solid #c9d3e6;background:#fff;border-radius:14px;cursor:pointer;font-size:12px'>" + esc(s.question) + "</button>"; });
